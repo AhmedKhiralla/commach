@@ -412,6 +412,25 @@ def _plan(x: dict) -> tuple[int, str, str, str | None]:
     return 1, "year", "external", "NCS"   # chambers, fridges, ovens, incubators: temperature mapping by the lab
 
 
+def _last_number(tx, prefix: str, year: int) -> int:
+    """The highest number already used for PREFIX-YEAR-n in this company (tasks the company made itself before the demo)."""
+    key = f"{prefix}-{year}"
+    used = tx.val("SELECT value FROM counters WHERE key = %s", key) or 0
+    table = "impact_assessments" if prefix == "IA" else "tasks"
+    top = tx.val(f"SELECT max(substring(number from '^' || %s || '-(\\d+)$')::int) FROM {table} WHERE number LIKE %s",
+                 key, key + "-%") or 0
+    return max(int(used), int(top))
+
+
+def _free_template_code(tx, code: str) -> str:
+    """The demo template code, or CODE-DEMO (-DEMO2 …) when the company already has a template with that code."""
+    out, n = code, 1
+    while tx.val("SELECT 1 FROM templates WHERE code = %s", out):
+        n += 1
+        out = f"{code}-DEMO" if n == 2 else f"{code}-DEMO{n - 1}"
+    return out
+
+
 def load_calibration(call: Call, sid: str, ids: dict[str, str], vendors: dict[str, str], today: dt.date) -> dict:
     tx, tid = call.tx, call.tenant_id
     settings = work.effective_settings(tx.val("SELECT work_settings FROM tenants WHERE id = %s", tid))
@@ -419,7 +438,7 @@ def load_calibration(call: Call, sid: str, ids: dict[str, str], vendors: dict[st
     templates: dict[str, dict] = {}
     for code, title, points, method in TEMPLATES:
         t = tx.one("INSERT INTO templates (tenant_id, kind, code, title, method_ref, status, source, standards_note)"
-                   " VALUES (%s, 'calibration', %s, %s, %s, 'draft', 'demo', %s) RETURNING id", tid, code, title, method,
+                   " VALUES (%s, 'calibration', %s, %s, %s, 'draft', 'demo', %s) RETURNING id", tid, _free_template_code(tx, code), title, method,
                    "Traceable reference standard with a valid certificate; test uncertainty ratio 4:1 or better")
         items = []
         for n, (param, nominal, unit, mode, tol) in enumerate(points, start=1):
@@ -438,7 +457,9 @@ def load_calibration(call: Call, sid: str, ids: dict[str, str], vendors: dict[st
     counters: dict[str, int] = {}
 
     def number(year: int) -> str:
-        counters[year] = counters.get(year, 0) + 1
+        if year not in counters:
+            counters[year] = _last_number(tx, "CAL", year)
+        counters[year] += 1
         return f"CAL-{year}-{counters[year]:04d}"
 
     n_tasks = n_sched = 0
@@ -542,8 +563,12 @@ def load_calibration(call: Call, sid: str, ids: dict[str, str], vendors: dict[st
     for year, n in counters.items():
         tx.x("INSERT INTO counters (tenant_id, key, value) VALUES (%s, %s, %s)"
              " ON CONFLICT (tenant_id, key) DO UPDATE SET value = greatest(counters.value, EXCLUDED.value)", tid, f"CAL-{year}", n)
-    for k, (x, aid, task_id, verdict, performed, prev) in enumerate(impacts, start=1):
-        num = f"IA-{performed.year}-{k:03d}"
+    ia_last: dict[int, int] = {}
+    for x, aid, task_id, verdict, performed, prev in impacts:
+        if performed.year not in ia_last:
+            ia_last[performed.year] = _last_number(tx, "IA", performed.year)
+        ia_last[performed.year] += 1
+        num = f"IA-{performed.year}-{ia_last[performed.year]:03d}"
         approved = verdict == "adjusted"
         tx.x("INSERT INTO impact_assessments (tenant_id, site_id, asset_id, task_id, number, period_from, period_to, status, summary,"
              " scope, products, risk, actions, conclusion, approved_at, approved_by_name, source)"
@@ -560,8 +585,9 @@ def load_calibration(call: Call, sid: str, ids: dict[str, str], vendors: dict[st
              "No impact on stability data: the sensor drift stayed inside the protocol limits." if approved else None,
              dt.datetime.combine(performed + dt.timedelta(days=3), dt.time(11, 0)) if approved else None,
              "QA approver (demo)" if approved else None)
-    tx.x("INSERT INTO counters (tenant_id, key, value) SELECT %s, 'IA-' || to_char(now(), 'YYYY'), %s"
-         " ON CONFLICT (tenant_id, key) DO UPDATE SET value = greatest(counters.value, EXCLUDED.value)", tid, len(impacts))
+    for year, n in ia_last.items():
+        tx.x("INSERT INTO counters (tenant_id, key, value) VALUES (%s, %s, %s)"
+             " ON CONFLICT (tenant_id, key) DO UPDATE SET value = greatest(counters.value, EXCLUDED.value)", tid, f"IA-{year}", n)
     return {"schedules": n_sched, "tasks": n_tasks, "templates": len(TEMPLATES), "impact_assessments": len(impacts)}
 
 
@@ -688,7 +714,7 @@ def load_pm(call: Call, sid: str, ids: dict[str, str], vendors: dict[str, str], 
         t = tx.val("INSERT INTO templates (tenant_id, kind, code, title, title_ar, method_ref, status, source, spare_parts,"
                    " suggested_interval_value, suggested_interval_unit, est_minutes)"
                    " VALUES (%s, 'pm', %s, %s, %s, %s, 'draft', 'demo', %s::jsonb, %s, %s, %s) RETURNING id",
-                   tid, code, title, title_ar, f"SOP-ENG-{100 + len(templates):03d}",
+                   tid, _free_template_code(tx, code), title, title_ar, f"SOP-ENG-{100 + len(templates):03d}",
                    json.dumps([{"name": n, "part_no": p, "qty": q, "unit": u, "page_ref": None, "notes": None} for n, p, q, u in parts]),
                    iv, iu, minutes)
         its = []
@@ -703,7 +729,9 @@ def load_pm(call: Call, sid: str, ids: dict[str, str], vendors: dict[str, str], 
     counters: dict[int, int] = {}
 
     def number(year: int) -> str:
-        counters[year] = counters.get(year, 0) + 1
+        if year not in counters:
+            counters[year] = _last_number(tx, "PM", year)
+        counters[year] += 1
         return f"PM-{year}-{counters[year]:04d}"
 
     n_sched = n_tasks = 0

@@ -44,7 +44,7 @@ REQUIREMENTS = [
     ("URS-REG-04", "Asset register", "Files are attached to assets; the AI reads nameplates and existing registers as suggestions that a person reviews once and accepts or corrects.",
      "11.10(c); Annex 11 §5", ["test_files_and_nameplate_ai", "test_import_customer_sheet_with_ai", "test_model_fallback"]),
     ("URS-REG-05", "Asset register", "Excel template and export, and QR labels.", "", ["test_template_export_and_labels"]),
-    ("URS-REG-06", "Asset register", "A demonstration plant can be loaded once per company.", "", ["test_sample_data"]),
+    ("URS-REG-06", "Asset register", "A demonstration plant can be loaded once per company.", "", ["test_sample_data", "test_demo_loads_next_to_own_records"]),
 
     # ---------------------------------------------------------------- calibration
     ("URS-CAL-01", "Calibration", "Tolerance windows by frequency band, with asymmetric limits, overridable per schedule.",
@@ -126,6 +126,7 @@ TESTS = {
     "test_integration_api": ("A connected-app key reads assets and status-change events and stops working when revoked.", "Events present; HTTP 401 after revocation."),
     "test_sample_data": ("The demo plant loads once with its register, work, plans and history.", "Counts as expected; a second load refused (HTTP 409)."),
     "test_model_fallback": ("If the configured AI model does not exist for the account, a known alternative is used.", "Answer received from the fallback model."),
+    "test_demo_loads_next_to_own_records": ("The demo plant loads into a company that already has its own site, asset, templates with the demo's codes and numbered tasks.", "Demo loaded (HTTP 200); the company's own task still listed; no duplicate codes or numbers."),
     "test_tolerance_settings": ("Tolerance bands and asymmetric windows are applied to due dates.", "Windows computed as configured."),
     "test_templates_approval_and_versions": ("A calibration template is approved with a signature and versioned; approved versions are frozen.", "Approved version cannot change; new version supersedes."),
     "test_schedules_and_internal_calibration": ("A schedule creates the task; readings give the verdict; signed completion creates the next task.", "Verdict pass; next due date per floating rule."),

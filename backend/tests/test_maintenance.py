@@ -150,8 +150,9 @@ def test_plan_approval_releases_work(plant, db_url):
     assert t["verdict"] == "fail" and t["signature"]["meaning"] == "pm_completed" and t["impact"] is None
     assert t["asset"]["status"] == "in_service"   # findings do not quarantine a machine
     # fixed schedule: next due one month after the planned date, not after the date done
-    assert t["next_task"]["due_date"][:7] == (dt.date.fromisoformat(out["created"][0]["task"]["due_date"]).replace(day=1)
-                                              + dt.timedelta(days=32)).strftime("%Y-%m")
+    # (the planned date may have moved to a working day, so compare by about one month, not by calendar month)
+    gap = (dt.date.fromisoformat(t["next_task"]["due_date"]) - dt.date.fromisoformat(out["created"][0]["task"]["due_date"])).days
+    assert 25 <= gap <= 35, gap
     # checked by the supervisor
     assert tech.post(f"/api/tasks/{tid}/review", sig("tech.pm@delta.test", PW["tech"]))[0] == 403
     status, t, _ = sup.post(f"/api/tasks/{tid}/review", sig("sup.pm@delta.test", PW["sup"]))
