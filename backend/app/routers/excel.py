@@ -264,7 +264,7 @@ def _analyse(call: Call, b: PreviewIn, headers: list[str], body: list[list], map
              class_map: dict[str, str], status_map: dict[str, str], crit_map: dict[str, str]) -> tuple[list[dict], dict]:
     ctx = _context(call, b.site_id)
     idx = {key: headers.index(h) for h, key in mapping.items() if key and h in headers}
-    out, seen = [], set()
+    out, seen = [], {}
     new_locs: set[tuple] = set()
     for n, r in enumerate(body, start=1):
         def g(key):
@@ -277,11 +277,11 @@ def _analyse(call: Call, b: PreviewIn, headers: list[str], body: list[list], map
             elif not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,39}$", code):
                 errs.append("code: use letters, digits, dot, dash, slash or underscore")
             elif code.lower() in ctx["existing"]:
-                errs.append("code: already in ComMach")
+                errs.append(f"code: {code} is already in ComMach; remove the row, or correct the code if it is another asset")
             elif code.lower() in seen:
-                errs.append("code: repeated in the sheet")
+                errs.append(f"code: repeated in the sheet – row {seen[code.lower()]} already has {code}; keep one, or correct the code")
             else:
-                seen.add(code.lower())
+                seen[code.lower()] = n
             v["code"] = code
             v["name_en"] = _text(g("name_en"))
             if not v["name_en"]:
