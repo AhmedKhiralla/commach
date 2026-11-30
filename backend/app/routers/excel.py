@@ -58,11 +58,12 @@ COLUMNS: dict[str, tuple[str, bool, str]] = {
 }
 
 SYNONYMS = {
-    "code": ["asset_code", "equipment_id", "equip_id", "equipment_no", "equipment_number", "id_no", "instrument_id",
+    "code": ["asset_code", "equipment_id", "instrument_equip_no", "instrument_equipment_no", "equip_no", "equipment_id_no", "equip_id", "equipment_no", "equipment_number", "id_no", "instrument_id",
              "instrument_no", "asset_no", "asset_id", "tag", "tag_no", "equipment_code", "id"],
     "name_en": ["name", "equipment_name", "instrument_name", "description", "equipment", "asset_name", "name_english"],
     "name_ar": ["arabic_name", "name_arabic", "الاسم", "اسم_الجهاز"],
-    "class_code": ["class", "type", "category", "equipment_type", "instrument_type", "asset_class"],
+    "class_code": ["class", "type", "category", "equipment_type", "instrument_type", "asset_class", "equipment_group",
+                   "instrument_group", "group", "asset_type", "equipment_category", "class_code"],
     "parent_code": ["parent", "parent_equipment", "main_equipment", "part_of", "machine"],
     "building_code": ["building", "block"],
     "area_code": ["area", "zone", "section"],
@@ -490,10 +491,17 @@ def _prepare(call: Call, b: PreviewIn):
                     vals.append(t)
                 if len(vals) > 40:
                     break
-            if 0 < len(vals) <= 40:
+            # only list-like columns (a type, a status…): few distinct values, repeated across the rows
+            if 0 < len(vals) <= 25 and len(vals) <= max(3, len(body) // 2):
                 values[h] = vals
         ai_result = run_import_mapping(call, headers, sample, targets, types, values)
         mapping = {h: ai_result["columns"].get(h) for h in headers}
+        # a required field the AI left out but the header names plainly: take the plain match
+        auto = _auto_mapping(headers)
+        for key in [k for k, (_, req, _) in COLUMNS.items() if req and k not in mapping.values()]:
+            h = next((h for h, k in auto.items() if k == key and not mapping.get(h)), None)
+            if h:
+                mapping[h] = key
         class_map = {**ai_result["classes"], **class_map}
         status_map = {**ai_result["status"], **status_map}
         crit_map = {**ai_result["criticality"], **crit_map}

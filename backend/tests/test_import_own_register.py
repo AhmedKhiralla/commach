@@ -35,3 +35,18 @@ def test_own_register_maps_every_word(server, platform):
     assert p["summary"]["ok"] == 30 and p["summary"]["errors"] == 0, [r for r in p["rows"] if r["errors"]][:3]
     st, c, _ = a.post("/api/assets/import/commit", {"file_id": up["id"], "site_id": site["id"], "mapping": MAPPING})
     assert st == 200 and len(c["created"]) == 30, c
+
+
+def test_ai_leaving_out_required_columns_is_covered(server, platform):
+    """If the AI does not map the code or class column, plain header names still do (here the stand-in AI maps neither)."""
+    st, body, _ = platform.post("/api/platform/tenants", {"code": "OWNREG2", "name": "Own Register 2",
+                                                          "admin": {"email": "admin@ownreg2.test", "full_name": "Reg Admin"}})
+    a = sign_in_first_time(server, "admin@ownreg2.test", body["temporary_password"], "OwnReg#Admin2026x")
+    _, site, _ = a.post("/api/sites", {"code": "P2", "name": "Plant 2"})
+    a.put("/api/settings/ai", {"provider": "qwen", "daily_limit": 50})
+    _, up = a.upload("Plant2.xlsx", FILE.read_bytes(), "import")
+    st, p, _ = a.post("/api/assets/import/preview", {"file_id": up["id"], "site_id": site["id"], "use_ai": True})
+    assert st == 200, p
+    assert p["mapping"]["Equipment Group"] == "class_code" and p["mapping"]["Instrument / Equip. No."] == "code"
+    assert p["missing_required"] == [] and set(p["class_values"]) <= set(p["classes"])
+    assert p["summary"]["errors"] == 0 and p["summary"]["ok"] == 30
