@@ -465,7 +465,8 @@ def do_handover(call: Call):
 # ================================================================== deviations
 DEV_SQL = """
 SELECT d.*, a.code AS asset_code, a.name_en AS asset_name_en, a.name_ar AS asset_name_ar, s.code AS site_code,
-       t.number AS task_number, t.kind AS task_kind, t.status AS task_status
+       t.number AS task_number, t.kind AS task_kind, t.status AS task_status, t.performed_date AS task_performed_date,
+       t.verdict AS task_verdict
   FROM deviations d JOIN assets a ON a.id = d.asset_id JOIN sites s ON s.id = d.site_id LEFT JOIN tasks t ON t.id = d.task_id
 """
 

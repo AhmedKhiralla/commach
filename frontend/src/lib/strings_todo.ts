@@ -169,6 +169,8 @@ export const todoEn = {
   "es.st.sent": "Sent",
   "es.st.failed": "Failed",
   "es.st.not_configured": "Not sent (not configured)",
+  "dev.readyToClose": "Work done – ready to close",
+  "dev.workDone": "The work is done: {task} was completed on {date}, result {verdict}. Record the root cause and the actions, then close the deviation with your signature.",
 };
 
 export const todoAr: Record<keyof typeof todoEn, string> = {
@@ -331,4 +333,6 @@ export const todoAr: Record<keyof typeof todoEn, string> = {
   "es.st.sent": "أُرسل",
   "es.st.failed": "فشل",
   "es.st.not_configured": "لم يُرسل (غير مُعد)",
+  "dev.readyToClose": "تم العمل – جاهز للإغلاق",
+  "dev.workDone": "تم العمل: أُنجزت {task} في {date} والنتيجة {verdict}. سجّل السبب الجذري والإجراءات ثم أغلق الانحراف بتوقيعك.",
 };

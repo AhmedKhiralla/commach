@@ -1146,10 +1146,28 @@ def complete_task(call: Call):
     impact = None
     if cal and work.is_oot(v):
         impact = open_impact(call, t, a)
+    deviation_ready(call, t, a, v, impact)
     out = task_detail(call, tid)
     out["next_task"] = nxt
     out["impact_created"] = impact
     return out
+
+
+def deviation_ready(call: Call, t: dict, a: dict, verdict: str, impact: dict | None) -> None:
+    """The late work behind an open deviation is done: tell the people who close deviations, at once."""
+    from .. import notify
+    devs = call.tx.q("SELECT id, number FROM deviations WHERE task_id = %s AND status = 'open'", t["id"])
+    if not devs:
+        return
+    people = notify.role_holders(call.tx, t["site_id"], ["qa_approver", "engineering_manager"])
+    people = notify.with_delegates(call.tx, people, today(call)) - {str(call.user["id"])} or people
+    result = {"pass": "pass", "adjusted": "adjusted (out of tolerance as found)", "fail": "fail"}.get(verdict, verdict)
+    for d in devs:
+        body = (f"{t['number']} on {a['code']} was completed late on {t['performed_date']:%d %b %Y} by {call.user['full_name']}; "
+                f"result: {result}." + (f" Impact assessment {impact['number']} was opened." if impact else "")
+                + " Record the root cause and the actions, then close the deviation with your signature.")
+        notify.notify(call.tx, call.tenant_id, people, "deviation", f"{d['number']} can now be closed – {t['number']} done",
+                      body, f"/deviations/{d['id']}", task_id=t["id"], level=3, email="deviation")
 
 
 def certificate_final(t: dict, results: list[dict]) -> dict:

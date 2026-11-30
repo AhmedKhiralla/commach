@@ -345,8 +345,11 @@ def build_todo(tx: db.Tx, user_id: str, is_admin: bool, today: dt.date, horizon:
                   " WHERE i.status = 'draft'"):
         if "qa_approver" in roles.get(str(i["site_id"]), set()):
             approvals.append({"type": "impact", "id": i["id"], "number": i["number"], "asset_code": i["asset_code"]})
-    deviations = [d for d in tx.q("SELECT d.id, d.number, d.title, d.site_id, d.created_at, a.code AS asset_code FROM deviations d"
-                                  " JOIN assets a ON a.id = d.asset_id WHERE d.status = 'open' ORDER BY d.created_at")
+    deviations = [d for d in tx.q("SELECT d.id, d.number, d.title, d.site_id, d.created_at, a.code AS asset_code,"
+                                  " t.number AS task_number, t.status AS task_status, t.performed_date, t.verdict,"
+                                  " (t.status = 'completed') AS ready_to_close FROM deviations d"
+                                  " JOIN assets a ON a.id = d.asset_id LEFT JOIN tasks t ON t.id = d.task_id"
+                                  " WHERE d.status = 'open' ORDER BY (t.status = 'completed') DESC NULLS LAST, d.created_at")
                   if is_admin or roles.get(str(d["site_id"]), set()) & {"qa_approver", "engineering_manager"}]
     overdue = [r for r in rows if r["overdue"]]
     soon = [r for r in rows if not r["overdue"] and r["due_date"] <= today + dt.timedelta(days=7)]
@@ -393,7 +396,9 @@ def digest(tx: db.Tx, tenant_id: str, today: dt.date, hour_now: int, st: dict) -
                     items.append((f"Impact assessment {a['number']} ({a['asset_code']})", f"/calibration/impacts/{a['id']}"))
             sections.append((f"Waiting for your approval ({len(td['approvals'])})", items))
         if td["deviations"]:
-            sections.append((f"Open deviations ({len(td['deviations'])})", [(f"{d['number']} {d['title']}", f"/deviations/{d['id']}") for d in td["deviations"][:15]]))
+            sections.append((f"Open deviations ({len(td['deviations'])})", [(f"{d['number']} {d['title']}"
+                             + (f" – work done {d['performed_date']:%d %b}, ready to close" if d.get("ready_to_close") else ""),
+                             f"/deviations/{d['id']}") for d in td["deviations"][:15]]))
         count = sum(len(i) for _, i in sections)
         tx.x("INSERT INTO digest_log (tenant_id, user_id, day, items) VALUES (%s, %s, %s, %s)", tenant_id, u["id"], today, count)
         if not count:

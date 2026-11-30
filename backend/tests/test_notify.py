@@ -103,7 +103,7 @@ def test_escalation_deviation_and_digest(org, db_url):
     _, log, _ = admin.get("/api/notifications/emails")
     kinds = {(e["to_email"], e["kind"]) for e in log["items"]}
     assert ("dh@sinai.test", "escalation") in kinds and ("tech@sinai.test", "digest") in kinds
-    assert all(e["status"] == "not_configured" for e in log["items"])
+    assert all(e["status"] == "not_configured" for e in log["items"] if e["kind"] != "deviation")   # sent at the next scheduler run
     # mark read
     assert p["tech"].post("/api/notifications/read", {})[0] == 200
     assert p["tech"].get("/api/notifications")[1]["unread"] == 0
@@ -221,3 +221,31 @@ def test_delegation_and_handover(org, db_url):
     with psycopg.connect(db_url, autocommit=True) as conn:
         row = conn.execute("SELECT details FROM audit_log WHERE action = 'HANDOVER' ORDER BY id DESC LIMIT 1").fetchone()
         assert row is not None
+
+
+def test_deviation_ready_when_work_done(org, db_url):
+    """When the late work behind an open deviation is completed, QA is told at once that it can be closed."""
+    p = org["p"]
+    tid, aid = org["tasks"]["MX-C"]["id"], org["assets"]["MX-C"]["id"]
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute("SET session_replication_role = replica")
+        did = conn.execute("INSERT INTO deviations (tenant_id, site_id, asset_id, task_id, number, title)"
+                           " SELECT tenant_id, site_id, asset_id, id, 'DEV-TEST-901', 'PM overdue: MX-C' FROM tasks WHERE id = %s"
+                           " RETURNING id", (tid,)).fetchone()[0]
+    tech = p["tech2"]           # tech left the company in the handover test; tech2 took over the work
+    tech.post(f"/api/tasks/{tid}/accept")
+    st, t, _ = tech.get(f"/api/tasks/{tid}")
+    assert st == 200, t
+    res = [{"item_id": r["item_id"], "parameter": r["parameter"], "item_type": r["item_type"], "value_text": "ok"} for r in t["results"]]
+    assert tech.put(f"/api/tasks/{tid}/results", {"performed_date": str(TODAY), "results": res, "man_hours": 1})[0] == 200
+    status, done, _ = tech.post(f"/api/tasks/{tid}/complete", sig(tech))
+    assert status == 200, done
+    _, nq, _ = p["qa"].get("/api/notifications")
+    ready = [n for n in nq["items"] if n["kind"] == "deviation" and "can now be closed" in n["title"]]
+    assert ready and ready[0]["link"] == f"/deviations/{did}" and "result: pass" in ready[0]["body"], nq["items"][:3]
+    _, td, _ = p["qa"].get("/api/todo")
+    assert next(x for x in td["deviations"] if str(x["id"]) == str(did))["ready_to_close"] is True
+    _, dv, _ = p["qa"].get(f"/api/deviations/{did}")
+    assert dv["task_status"] == "completed" and dv["task_verdict"] == "pass"
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        assert conn.execute("SELECT count(*) FROM email_outbox WHERE kind = 'deviation'").fetchone()[0] >= 1

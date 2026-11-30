@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { LuArrowLeft, LuOctagonAlert, LuSave, LuSignature } from "react-icons/lu";
 import { Badge, Button, Empty, LoadError, LoadingRows, Notice, PageHead, errorText, useLoad, useToast } from "../components/ui";
-import { SignDialog } from "../components/work";
+import { SignDialog, useDay } from "../components/work";
 import { get, patch, post } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { Link } from "../lib/router";
@@ -11,7 +11,7 @@ import type { StringKey } from "../lib/strings";
 interface Dev {
   id: string; number: string; title: string; description: string | null; status: "open" | "closed"; root_cause: string | null; actions: string | null;
   asset_id: string; asset_code: string; asset_name_en: string; site_code: string; task_id: string | null; task_number: string | null;
-  task_kind: string | null; task_status: string | null; created_at: string; closed_at: string | null; closed_by_name: string | null;
+  task_kind: string | null; task_status: string | null; task_performed_date?: string | null; task_verdict?: string | null; created_at: string; closed_at: string | null; closed_by_name: string | null;
   can_edit?: boolean; can_close?: boolean; escalations?: { level: number; trigger: string; created_at: string; recipients: number }[];
   signature?: { user_name: string; user_email: string; signed_at: string; statement: string; record_hash: string } | null;
 }
@@ -54,6 +54,7 @@ export function Deviations() {
 
 export function DeviationPage({ id }: { id: string }) {
   const { t, dateTime } = useI18n();
+  const day = useDay();
   const toast = useToast();
   const { data: d, error, reload, setData } = useLoad(() => get<Dev>(`/api/deviations/${id}`), [id]);
   const [f, setF] = useState({ description: "", root_cause: "", actions: "" });
@@ -93,6 +94,10 @@ export function DeviationPage({ id }: { id: string }) {
         </div>
       </div>
       {err && <Notice tone="danger">{err}</Notice>}
+      {d.status === "open" && d.task_status === "completed" && (
+        <Notice tone="ok">{t("dev.workDone", { task: d.task_number ?? "", date: d.task_performed_date ? day(d.task_performed_date) : "",
+          verdict: d.task_verdict ? t(`${d.task_kind === "pm" ? "verdict.pm." : "verdict."}${d.task_verdict}` as StringKey) : "" })}</Notice>
+      )}
       {d.signature && <div className="sign-record small"><strong><LuSignature aria-hidden /> {t("dev.closedBy", { name: d.signature.user_name, date: dateTime(d.signature.signed_at) })}</strong>
         <div className="subtle">“{d.signature.statement}”</div><div className="subtle mono-id">SHA-256 {d.signature.record_hash}</div></div>}
       <div className="cm-task-grid">

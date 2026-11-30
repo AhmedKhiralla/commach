@@ -69,7 +69,7 @@ REQUIREMENTS = [
 
     # ---------------------------------------------------------------- tasks and notifications
     ("URS-NOT-01", "Notifications", "Reminders, escalation by level with deviations, daily e-mail summary.",
-     "", ["test_escalation_deviation_and_digest", "test_todo_and_notify_settings"]),
+     "", ["test_escalation_deviation_and_digest", "test_todo_and_notify_settings", "test_deviation_ready_when_work_done"]),
     ("URS-NOT-02", "Notifications", "A private, revocable calendar feed for Google Calendar or Outlook.", "", ["test_calendar_feed"]),
     ("URS-NOT-03", "Notifications", "Rescheduling only with supervisor (and QA beyond the window) approval.",
      "11.10(f)", ["test_reschedule_with_approval"]),
@@ -144,6 +144,7 @@ TESTS = {
     "test_manual_ai_drafts_checklists": ("The AI drafts PM checklists from a manual; a person creates the checklist from the draft.", "Draft groups, items and spare parts; checklist created."),
     "test_escalation_deviation_and_digest": ("Escalation levels 1–3 notify the right people; level 3 opens a deviation; the daily summary is e-mailed.", "Notifications, deviation and e-mails as expected."),
     "test_todo_and_notify_settings": ("My tasks shows each user's overdue, soon and to-accept work; e-mail preferences are saved.", "Lists per user as expected; preferences read back."),
+    "test_deviation_ready_when_work_done": ("When the late work behind an open deviation is completed, QA approvers are notified at once (in the app and by e-mail) that it can be closed.", "Notification linking the deviation with the result; My tasks marks it ready to close; e-mail queued."),
     "test_calendar_feed": ("The private calendar feed lists the user's tasks without a session; a revoked address stops working.", "Valid ICS with the user's tasks; HTTP 404 after revocation."),
     "test_reschedule_with_approval": ("Reschedules need the supervisor, and QA beyond the window; the requester cannot approve.", "Due date changes only after the required approvals."),
     "test_delegation_and_handover": ("A delegate works the tasks without gaining signing authority; handover moves open work.", "Tasks visible to delegate; signature still checks roles; handover counts."),
