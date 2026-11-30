@@ -1,0 +1,37 @@
+"""Import of a plant's own register laid out its own way: every type, status and impact word gets a proposal."""
+from pathlib import Path
+
+from conftest import sign_in_first_time
+
+FILE = Path(__file__).parent / "data" / "plant_register_own_layout.xlsx"
+# what a reviewer (or the AI) sets for the columns; the class, status and impact words are left to ComMach
+MAPPING = {"S.No.": None, "Instrument / Equip. No.": "code", "Description": "name_en", "الوصف بالعربي": "name_ar",
+           "Equipment Group": "class_code", "Make": "manufacturer", "Model": "model", "Sr. No.": "serial_no",
+           "Bldg.": "building_code", "Section": "area_code", "Room No.": "room_code", "User Dept.": "department_code",
+           "Range": "range", "L.C.": "resolution", "Acc. Criteria": "accuracy", "Impact on Product": "gmp_criticality",
+           "Calibration (Y/N)": "calibration_required", "PM Applicable": "pm_required", "Cal. Frequency": None,
+           "Last Cal. Date": None, "Inst. Date": "install_date", "Condition": "status", "Remarks": "notes"}
+
+
+def test_own_register_maps_every_word(server, platform):
+    st, body, _ = platform.post("/api/platform/tenants", {"code": "OWNREG", "name": "Own Register Pharma",
+                                                          "admin": {"email": "admin@ownreg.test", "full_name": "Reg Admin"}})
+    assert st == 200, body
+    a = sign_in_first_time(server, "admin@ownreg.test", body["temporary_password"], "OwnReg#Admin2026x")
+    st, site, _ = a.post("/api/sites", {"code": "P2", "name": "Plant 2"})
+    assert st == 200, site
+    st, up = a.upload("Plant2.xlsx", FILE.read_bytes(), "import")
+    assert st == 200, up
+    st, p, _ = a.post("/api/assets/import/preview", {"file_id": up["id"], "site_id": site["id"], "mapping": MAPPING})
+    assert st == 200, p
+    assert p["header_row"] == 5 and p["sheet"] == "Equipment List"
+    assert set(p["class_values"]) <= set(p["classes"]), set(p["class_values"]) - set(p["classes"])
+    assert p["classes"]["Diff. Pressure Gauge"] == "DPGAUGE" and p["classes"]["Pressure Gauge"] == "PGAUGE"
+    assert p["classes"]["Temp. & RH Recorder"] == "LOGGER" and p["classes"]["Utility Equipment"] == "UTILITY"
+    assert p["classes"]["Process Equipment"] == "MACHINE" and p["classes"]["Timer"] == "TOOL"
+    assert p["status"] == {"Working": "in_service", "Under Repair": "out_of_service", "Not in use": "standby",
+                           "OK": "in_service", "Scrapped": "retired"}
+    assert p["criticality"] == {"Direct": "critical", "Indirect": "major"}
+    assert p["summary"]["ok"] == 30 and p["summary"]["errors"] == 0, [r for r in p["rows"] if r["errors"]][:3]
+    st, c, _ = a.post("/api/assets/import/commit", {"file_id": up["id"], "site_id": site["id"], "mapping": MAPPING})
+    assert st == 200 and len(c["created"]) == 30, c

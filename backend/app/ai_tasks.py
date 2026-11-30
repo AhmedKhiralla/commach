@@ -200,20 +200,22 @@ Return JSON:
   "status": {{"<distinct status value in the sheet>": "in_service" | "standby" | "out_of_service" | "retired" | "draft"}},
   "criticality": {{"<distinct value>": "critical" | "major" | "minor" | "non_gmp"}},
   "notes": "short notes for the reviewer: columns you were unsure about, values that need a decision"}}
-Rules: map each ComMach column at most once. If the sheet has no class column, fill "classes" from the equipment
+Rules: map each ComMach column at most once. "all_values_of_short_columns" lists every value of the columns with few
+distinct values: give a class for EVERY value of the column you map to class_code, and a status and a criticality for
+EVERY value of the columns you map to status and gmp_criticality, not only those in the sample rows. If the sheet has no class column, fill "classes" from the equipment
 name or type (e.g. "Magnehelic" -> DPGAUGE, "Balance" -> BALANCE, "Pressure gauge" -> PGAUGE).
 Never invent values that are not in the sheet."""
 
 
 def run_import_mapping(call: Call, headers: list[str], rows: list[list], targets: dict[str, str],
-                       class_values: list[str]) -> dict:
+                       class_values: list[str], column_values: dict[str, list[str]] | None = None) -> dict:
     p = provider_for(call, "ai_import")
     classes = call.tx.q("SELECT code, name_en, category FROM asset_classes WHERE active ORDER BY code")
-    sample = json.dumps({"headers": headers, "rows": rows[:12], "distinct_type_values": class_values[:120]},
-                        ensure_ascii=False, default=str)
+    sample = json.dumps({"headers": headers, "rows": rows[:12], "distinct_type_values": class_values[:120],
+                         "all_values_of_short_columns": column_values or {}}, ensure_ascii=False, default=str)
     prompt = IMPORT_PROMPT.format(targets="\n".join(f"- {k}: {v}" for k, v in targets.items()),
                                   classes="\n".join(f"- {c['code']}: {c['name_en']} ({c['category']})" for c in classes),
-                                  sample=sample[:12000])
+                                  sample=sample[:20000])
     try:
         out = ai.chat(p, p.text_model, [{"role": "user", "content": prompt}], max_tokens=3000, timeout=120)
     except ai.AIUnavailable as e:

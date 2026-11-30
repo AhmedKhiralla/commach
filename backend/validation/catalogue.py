@@ -42,7 +42,7 @@ REQUIREMENTS = [
     ("URS-REG-03", "Asset register", "Asset statuses change only along allowed paths, by authorised roles, with a signature and a reason.",
      "11.10(f), 11.10(g)", ["test_status_needs_signature_and_role"]),
     ("URS-REG-04", "Asset register", "Files are attached to assets; the AI reads nameplates and existing registers as suggestions that a person reviews once and accepts or corrects.",
-     "11.10(c); Annex 11 §5", ["test_files_and_nameplate_ai", "test_import_customer_sheet_with_ai", "test_model_fallback"]),
+     "11.10(c); Annex 11 §5", ["test_files_and_nameplate_ai", "test_import_customer_sheet_with_ai", "test_own_register_maps_every_word", "test_model_fallback"]),
     ("URS-REG-05", "Asset register", "Excel template and export, and QR labels.", "", ["test_template_export_and_labels"]),
     ("URS-REG-06", "Asset register", "A demonstration plant can be loaded once per company.", "", ["test_sample_data", "test_demo_loads_next_to_own_records"]),
 
@@ -121,6 +121,7 @@ TESTS = {
     "test_tree_counts": ("The location tree shows the right number of assets per node.", "Counts match."),
     "test_files_and_nameplate_ai": ("A nameplate photo is uploaded; the AI suggestion is corrected by the person and accepted once.", "Suggestion accepted with the changed field recorded; a second review refused (HTTP 409); audited."),
     "test_import_customer_sheet_with_ai": ("A customer's own Excel register is mapped by the AI and imported after review.", "Rows imported; unknown values reported."),
+    "test_own_register_maps_every_word": ("A register in the plant's own layout (title rows, own headings, own type, status and impact words) is read; every type, status and impact word gets a proposed mapping; all rows import.", "Header row 5 found; every type mapped to a class; statuses and impacts mapped; 30 of 30 rows imported."),
     "test_template_export_and_labels": ("The Excel template, register export and QR label PDF are produced.", "Valid XLSX and PDF files."),
     "test_other_company_cannot_see_assets": ("Assets of another company are invisible.", "Not found."),
     "test_integration_api": ("A connected-app key reads assets and status-change events and stops working when revoked.", "Events present; HTTP 401 after revocation."),

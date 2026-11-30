@@ -406,6 +406,55 @@ def _auto_mapping(headers: list[str]) -> dict[str, str | None]:
     return out
 
 
+CLASS_WORDS: list[tuple[str, tuple[tuple[str, ...], ...]]] = [
+    # (class code, any of these word groups; every word of a group must appear) — first match wins
+    ("DPGAUGE", (("diff", "pressure"), ("magnehelic",), ("dp", "gauge"), ("dpg",))),
+    ("TRANSMIT", (("transmitter",),)),
+    ("PGAUGE", (("pressure", "gauge"), ("pressure", "gage"), ("manometer",))),
+    ("LOGGER", (("logger",), ("recorder",))),
+    ("THERMO", (("thermo",), ("hygro",), ("thermometer",))),
+    ("SENSOR", (("sensor",), ("probe",), ("rtd",), ("thermocouple",), ("pt100",), ("temp", "indicator"))),
+    ("WEIGHTS", (("weights",), ("weight", "set"))),
+    ("BALANCE", (("balance",), ("scale",), ("weigh",))),
+    ("TORQUE", (("torque",),)),
+    ("AHU", (("ahu",), ("hvac",), ("air", "handling"))),
+    ("CHAMBER", (("chamber",), ("stability",), ("incubator",))),
+    ("FRIDGE", (("fridge",), ("refrigerator",), ("freezer",))),
+    ("SAFETY", (("fire",), ("extinguisher",), ("safety",))),
+    ("UTILITY", (("utility",), ("compressor",), ("boiler",), ("chiller",), ("water", "system"))),
+    ("LABINST", (("lab",), ("hplc",), ("analy",), ("spectro",), ("titrator",))),
+    ("MACHINE", (("machine",), ("process",), ("packing",), ("granulator",), ("press",), ("blender",), ("mixer",),
+                 ("dryer",), ("coater",))),
+    ("TOOL", (("tool",), ("timer",), ("watch",), ("caliper",), ("vernier",), ("micrometer",))),
+    ("EQUIP", (("equipment",), ("equip",))),
+]
+
+
+def _guess_class(value: str, codes: set[str]) -> str | None:
+    """A class for a type word nobody mapped (the AI may skip some): plain keyword rules, never a guess across words."""
+    v = re.sub(r"[^a-z0-9 ]+", " ", (value or "").lower())
+    words = v.split()
+    if (value or "").upper() in codes:
+        return value.upper()
+    for code, groups in CLASS_WORDS:
+        if code in codes and any(all(any(w.startswith(k) for w in words) for k in g) for g in groups):
+            return code
+    return None
+
+
+def _fill_maps(headers, body, mapping, codes, class_map, status_map, crit_map) -> None:
+    """Every distinct type, status and criticality word in the sheet gets a proposal the person can change."""
+    for v in _distinct(headers, body, mapping, "class_code"):
+        if v not in class_map and (g := _guess_class(v, codes)):
+            class_map[v] = g
+    for v in _distinct(headers, body, mapping, "status"):
+        if v not in status_map and (g := _word_map(v, STATUS_WORDS)):
+            status_map[v] = g
+    for v in _distinct(headers, body, mapping, "gmp_criticality"):
+        if v not in crit_map and (g := _word_map(v, CRIT_WORDS)):
+            crit_map[v] = g
+
+
 def _distinct(headers, body, mapping, key, limit=150) -> list[str]:
     for h, k in mapping.items():
         if k == key and h in headers:
@@ -431,11 +480,25 @@ def _prepare(call: Call, b: PreviewIn):
         types = _distinct(headers, body, mapping, "class_code") or _distinct(headers, body, mapping, "name_en")
         targets = {k: f"{label}: {desc}" for k, (label, _, desc) in COLUMNS.items()}
         sample = [[_text(c) for c in r] for r in body[:12]]
-        ai_result = run_import_mapping(call, headers, sample, targets, types)
+        # every value of the short-list columns (type, status, impact…), not only those in the sample rows
+        values = {}
+        for i, h in enumerate(headers):
+            vals = []
+            for r in body:
+                t = _text(r[i])
+                if t and t not in vals:
+                    vals.append(t)
+                if len(vals) > 40:
+                    break
+            if 0 < len(vals) <= 40:
+                values[h] = vals
+        ai_result = run_import_mapping(call, headers, sample, targets, types, values)
         mapping = {h: ai_result["columns"].get(h) for h in headers}
         class_map = {**ai_result["classes"], **class_map}
         status_map = {**ai_result["status"], **status_map}
         crit_map = {**ai_result["criticality"], **crit_map}
+    codes = {r["code"] for r in call.tx.q("SELECT code FROM asset_classes WHERE active")}
+    _fill_maps(headers, body, mapping, codes, class_map, status_map, crit_map)
     return wb, sheet, header_row, headers, body, mapping, class_map, status_map, crit_map, ai_result
 
 
