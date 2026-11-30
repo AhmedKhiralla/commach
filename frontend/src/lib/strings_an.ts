@@ -72,8 +72,8 @@ export const anEn = {
   "an.gaps": "Maintenance between campaigns",
   "an.gapsLead": "Open PM on production machines, with the free slot between Complanning campaigns nearest to the due date.",
   "an.noGaps": "No production plan from Complanning yet, or no PM falls due in the next 60 days on a planned machine.",
-  "an.conflict": "Due date falls in a campaign",
-  "an.fits": "Fits",
+  "an.conflict": "Does not fit on the due date",
+  "an.fits": "Fits on the due date",
   "an.slot": "Free slot",
   "an.noSlot": "No free slot of {h} h in the window",
 
@@ -128,7 +128,9 @@ export const anEn = {
   "pp.lead": "Campaigns on this machine from Complanning, between {from} and {to}.",
   "pp.suggest": "Free slot nearest the due date: {start} – {end} ({h} h free).",
   "pp.noSlot": "No free slot of {h} h in the window. Agree a time with production planning.",
-  "pp.conflict": "The due date falls inside a campaign.",
+  "pp.conflict": "The work does not fit on its due date: a campaign takes the machine. Use the free slot below and request that date.",
+  "pp.fits": "No campaign on the due date. Plan the work for {start} – {end}; no reschedule needed.",
+  "pp.fitsBetween": "The work fits on its due date between two campaigns: plan it for {start} – {end}. No reschedule needed; agree the time with production.",
   "pp.request": "Request this date",
 
   // assistant
@@ -230,8 +232,8 @@ export const anAr: Record<keyof typeof anEn, string> = {
   "an.gaps": "الصيانة بين حملات الإنتاج",
   "an.gapsLead": "الصيانة المفتوحة على ماكينات الإنتاج مع أقرب فترة فارغة بين حملات Complanning لموعد الاستحقاق.",
   "an.noGaps": "لا توجد خطة إنتاج من Complanning بعد، أو لا تستحق صيانة خلال 60 يومًا على ماكينة مخططة.",
-  "an.conflict": "الاستحقاق داخل حملة",
-  "an.fits": "مناسب",
+  "an.conflict": "لا يتسع في موعد الاستحقاق",
+  "an.fits": "يتسع في موعد الاستحقاق",
   "an.slot": "الفترة الفارغة",
   "an.noSlot": "لا توجد فترة فارغة {h} ساعة في النافذة",
 
@@ -283,7 +285,9 @@ export const anAr: Record<keyof typeof anEn, string> = {
   "pp.lead": "حملات هذه الماكينة من Complanning بين {from} و {to}.",
   "pp.suggest": "أقرب فترة فارغة لموعد الاستحقاق: {start} – {end} ({h} ساعة فارغة).",
   "pp.noSlot": "لا توجد فترة فارغة {h} ساعة في النافذة. اتفق على موعد مع تخطيط الإنتاج.",
-  "pp.conflict": "موعد الاستحقاق داخل حملة إنتاج.",
+  "pp.conflict": "لا يتسع العمل في موعد استحقاقه: الماكينة مشغولة بحملة إنتاج. استخدم الفترة الفارغة أدناه واطلب ذلك الموعد.",
+  "pp.fits": "لا توجد حملة في موعد الاستحقاق. خطط للعمل من {start} إلى {end}؛ لا حاجة لإعادة الجدولة.",
+  "pp.fitsBetween": "يتسع العمل في موعد استحقاقه بين حملتين: خطط له من {start} إلى {end}. لا حاجة لإعادة الجدولة؛ اتفق على الوقت مع الإنتاج.",
   "pp.request": "اطلب هذا الموعد",
 
   "ask.title": "اسأل ComMach",

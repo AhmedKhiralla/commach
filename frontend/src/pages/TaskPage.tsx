@@ -56,6 +56,7 @@ interface Task extends TaskRow {
   due_by_hours?: boolean;
   hours: { hours_interval: number; used: number | null; remaining: number | null; projected_date: string | null; due: boolean } | null;
   production: { campaigns: { starts_at: string; ends_at: string; label: string | null; ref: string | null }[]; conflict: boolean;
+    fits_on_due_date?: boolean; busy_on_due_day?: boolean;
     need_minutes: number; from: string; to: string;
     suggestion: { start: string; end: string; date: string; hours_free: number } | null } | null;
   needs_acceptance: boolean; next_task?: { id: string; number: string; due_date: string } | null;
@@ -360,7 +361,11 @@ export function TaskPage({ taskId }: { taskId: string }) {
               <Button size="sm" onClick={() => setDialog("reschedule-pp")}>{t("pp.request")}</Button>}</div>
           <p className="small muted">{t("pp.lead", { from: day(x.production.from), to: day(x.production.to) })}</p>
           {x.production.conflict && <Notice tone="warn">{t("pp.conflict")}</Notice>}
-          <p className="small">{x.production.suggestion
+          {x.production.fits_on_due_date && x.production.suggestion && (
+            <Notice tone="ok">{t(x.production.busy_on_due_day ? "pp.fitsBetween" : "pp.fits", {
+              start: dateTime(x.production.suggestion.start), end: dateTime(x.production.suggestion.end) })}</Notice>
+          )}
+          <p className="small">{x.production.fits_on_due_date ? null : x.production.suggestion
             ? t("pp.suggest", { start: dateTime(x.production.suggestion.start), end: dateTime(x.production.suggestion.end), h: x.production.suggestion.hours_free })
             : t("pp.noSlot", { h: Math.round(x.production.need_minutes / 60) })}</p>
           <ul className="cm-pp-list">

@@ -31,7 +31,7 @@ def pm_slot(tx: db.Tx, task: dict, today: dt.date, tz: str = "UTC") -> dict | No
         free.append((cur, end))
     free = [f for f in free if f[1] - f[0] >= need]
     due_at = to_utc(task["due_date"])
-    conflict = any(r["starts_at"] < due_at + dt.timedelta(days=1) and r["ends_at"] > due_at for r in rows)
+    busy_on_due_day = any(r["starts_at"] < due_at + dt.timedelta(days=1) and r["ends_at"] > due_at for r in rows)
     prefer = due_at + dt.timedelta(hours=8)          # the start of the working day on the due date
     place = lambda f: max(f[0], min(prefer, f[1] - need))
     best = min(free, key=lambda f: abs((place(f) - prefer).total_seconds())) if free else None
@@ -39,5 +39,8 @@ def pm_slot(tx: db.Tx, task: dict, today: dt.date, tz: str = "UTC") -> dict | No
     if best:
         s = place(best)
         suggestion = {"start": s, "end": s + need, "date": (s + zone).date(), "free_until": best[1], "hours_free": round((best[1] - best[0]).total_seconds() / 3600, 1)}
-    return {"campaigns": rows, "conflict": conflict, "suggestion": suggestion, "need_minutes": int(need.total_seconds() // 60),
+    # a clash only when the work cannot be done on its due date; a campaign taking part of that day is not one
+    fits_on_due_date = bool(suggestion) and suggestion["date"] == task["due_date"]
+    conflict = not fits_on_due_date
+    return {"campaigns": rows, "conflict": conflict, "fits_on_due_date": fits_on_due_date, "busy_on_due_day": busy_on_due_day, "suggestion": suggestion, "need_minutes": int(need.total_seconds() // 60),
             "from": lo, "to": hi}

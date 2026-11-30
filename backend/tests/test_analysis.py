@@ -104,6 +104,18 @@ def test_complanning_connection(demo, server):
     _, td, _ = a.get(f"/api/tasks/{t['id']}")
     p = td["production"]
     assert p and p["conflict"] is True and p["suggestion"]["start"].startswith(gap.date().isoformat())
+    assert p["fits_on_due_date"] is False
+    # a campaign that ends at 10:00 on the due date and one from 18:00: the PM fits between them, no clash
+    day0 = dt.datetime.combine(day, dt.time(), dt.timezone.utc)
+    plan2 = {"start": start.isoformat(), "end": (start + dt.timedelta(days=60)).isoformat(),
+             "machines": [{"code": t["asset_code"], "campaigns": [
+                 {"start": start.isoformat(), "end": (day0 + dt.timedelta(hours=8)).isoformat(), "label": "A"},
+                 {"start": (day0 + dt.timedelta(hours=20)).isoformat(), "end": (start + dt.timedelta(days=60)).isoformat(), "label": "B"}]}]}
+    assert api(server, key, "POST", "/api/integration/v1/production-plan", plan2)[0] == 200
+    _, td2, _ = a.get(f"/api/tasks/{t['id']}")
+    p2 = td2["production"]
+    assert p2["fits_on_due_date"] is True and p2["conflict"] is False and p2["busy_on_due_day"] is True, p2
+    assert api(server, key, "POST", "/api/integration/v1/production-plan", plan)[0] == 200    # back to the clash
     _, g, _ = a.get("/api/analysis/pm-gaps")
     assert any(x["id"] == t["id"] and x["conflict"] for x in g["items"])
     # run-hours from Complanning
