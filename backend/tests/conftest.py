@@ -158,7 +158,7 @@ class FakeAI:
                                              {"item_type": "weird", "parameter": "Check punches", "page": 7},
                                              {"item_type": "check", "parameter": ""}],
                                    "spare_parts": [{"name": "Feeder seal kit", "part_no": "P1200-FS-01", "qty": "1", "page": "11-2"}]},
-                                  {"title": "Yearly overhaul", "interval_value": "12", "interval_unit": "month",
+                                  {"title": "Yearly overhaul", "interval_value": "12", "interval_unit": "month", "hours_interval": "4000",
                                    "items": [{"item_type": "check", "parameter": "Replace turret bearings", "page": "6-20"}],
                                    "spare_parts": []},
                                   {"title": "Empty", "interval_value": 1, "interval_unit": "week", "items": []}],

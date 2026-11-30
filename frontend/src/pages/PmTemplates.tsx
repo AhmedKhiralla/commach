@@ -201,7 +201,7 @@ export function PmTemplateEditor({ id, onClose, onChanged }: { id: string | "new
 
 // ------------------------------------------------------------------ manual -> draft checklists
 interface Group {
-  suggestion: { id: string; model: string }; title: string; interval_value: number; interval_unit: string; est_minutes: number | null;
+  suggestion: { id: string; model: string }; title: string; interval_value: number; interval_unit: string; est_minutes: number | null; hours_interval?: number | null;
   items: Item[]; spare_parts: SparePart[];
 }
 interface ManualOut { groups: Group[]; equipment: Record<string, string>; notes: string; pages_read: number; pages_total: number; mode: string }
@@ -308,6 +308,7 @@ export function ManualSheet({ onClose, onDone }: { onClose: () => void; onDone: 
                       </div>
                     </div>
                   </div>
+                  {out.groups[i].hours_interval ? <Notice tone="info">{t("man.hours", { h: out.groups[i].hours_interval!.toLocaleString() })}</Notice> : null}
                   <ItemsEditor items={d.items} onChange={(x) => set(i, { items: x })} editable />
                   {(d.parts.length > 0) && <><h4 className="sheet-section">{t("pmtpl.parts")}</h4><PartsEditor parts={d.parts} onChange={(x) => set(i, { parts: x })} editable /></>}
                 </div>

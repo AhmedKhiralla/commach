@@ -206,13 +206,14 @@ def test_manual_ai_drafts_checklists(plant, fake_ai):
     assert status == 200, out
     assert out["mode"] == "text" and out["pages_read"] == 3
     prompt = str(fake_ai.requests[-1]["body"]["messages"])
-    assert "--- page 2 ---" in prompt and "TPX-1" in prompt
+    assert "--- file page 2 ---" in prompt and "printed on the manual page" in prompt and "TPX-1" in prompt
     assert [g["title"] for g in out["groups"]] == ["Monthly maintenance", "Yearly overhaul"]   # empty group dropped
     g = out["groups"][0]
     assert [i["item_type"] for i in g["items"]] == ["check", "reading", "check"]   # unknown type -> check, blank dropped
     assert g["items"][1]["low_limit"] == 80 and g["items"][1]["high_limit"] == 120   # swapped limits fixed
     assert g["items"][2]["page_ref"] == "7" and g["spare_parts"][0]["qty"] == 1
-    assert out["groups"][1]["interval_value"] == 12
+    assert out["groups"][1]["interval_value"] == 12 and out["groups"][1]["hours_interval"] == 4000
+    assert g["hours_interval"] is None
     # the user turns a group into a draft checklist, changing one item
     items = [dict(i) for i in g["items"]]
     items[0]["parameter"] = "Lubricate cam tracks (Klüber grease)"

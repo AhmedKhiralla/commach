@@ -95,6 +95,7 @@ export const pmEn = {
   "man.codePrefix": "Code",
   "man.create": "Create {n} draft checklists",
   "man.created": "{n} draft checklists created. Review and approve each one.",
+  "man.hours": "The manual also asks for this every {h} operating hours, whichever comes first. When you plan maintenance with this checklist, enter {h} in \"Or after run-hours / cycles\".",
   "man.items": "{n} items",
   "man.parts": "{n} spare parts",
 
@@ -249,6 +250,7 @@ export const pmAr: Record<keyof typeof pmEn, string> = {
   "man.notes": "ملاحظات الذكاء الاصطناعي",
   "man.include": "إنشاء كمسودة",
   "man.codePrefix": "الكود",
+  "man.hours": "الدليل يطلب هذا العمل أيضاً كل {h} ساعة تشغيل، أيهما أسبق. عند تخطيط الصيانة بهذه القائمة، اكتب {h} في خانة \"أو بعد ساعات تشغيل / دورات\".",
   "man.create": "إنشاء {n} مسودات",
   "man.created": "تم إنشاء {n} مسودات. راجع كل واحدة واعتمدها.",
   "man.items": "{n} بنود",

@@ -547,7 +547,7 @@ def run_impact(call: Call, i: dict) -> dict:
 
 
 # ------------------------------------------------------------------ maintenance manual -> PM checklists
-PROMPTS["manual"] = "manual-v1"
+PROMPTS["manual"] = "manual-v2"
 
 MANUAL_PROMPT = """You read equipment maintenance manuals (operation and maintenance manuals, service manuals) for a GMP
 preventive-maintenance system. From the manual pages below, draft the preventive maintenance checklists the
@@ -555,7 +555,9 @@ manufacturer asks for, grouped by frequency (for example daily, weekly, monthly,
 N operating hours converted to the nearest calendar interval with a note).
 
 Rules:
-- Use only what the manual says. Every item and spare part carries the page number where it is written ("page").
+- Use only what the manual says. Every item and spare part carries the page number where it is written ("page"):
+  the page number printed on the manual page (header or footer, e.g. "42" or "9-3") when there is one, otherwise
+  the file page number from the "--- file page N ---" marker.
 - Item types: "check" (inspect/clean/lubricate/tighten, answered OK / not OK), "reading" (a value to measure with
   "unit", "low_limit", "high_limit" when the manual gives them), "text" (a value to note, e.g. a counter), "photo".
 - Write each item as a short imperative instruction a technician can follow on a tablet.
@@ -568,11 +570,15 @@ Equipment we expect: {expected}
 Return JSON:
 {{"equipment": {{"manufacturer": "...", "model": "...", "description": "..."}},
   "groups": [{{"title": "e.g. Monthly preventive maintenance", "interval_value": 1, "interval_unit": "month",
-              "est_minutes": number or null,
+              "est_minutes": number or null, "hours_interval": number or null,
               "items": [{{"item_type": "check", "parameter": "...", "unit": null, "low_limit": null, "high_limit": null,
                          "page": "12", "notes": "..."}}],
               "spare_parts": [{{"name": "...", "part_no": "...", "qty": 1, "unit": "pcs", "page": "40", "notes": "..."}}]}}],
   "notes": "what the reviewer should check (pages not readable, hours-based intervals converted, safety warnings)"}}
+"equipment" is only what the manual says it covers; you do not change the asset record. If it differs from the
+equipment we expect, say so in "notes" so the reviewer can check the manual is the right one. For an interval given
+as "N months or H operating hours, whichever comes first", also put the hours in that group's "hours_interval" (a
+number) so the schedule can be set to fall due after H run-hours too.
 
 Manual pages:
 {pages}"""
@@ -608,9 +614,9 @@ def run_manual(call: Call, f: dict, data: bytes, expected: str) -> dict:
         for n, t in pages:
             if not t:
                 continue
-            chunk = f"--- page {n} ---\n{t}\n"
+            chunk = f"--- file page {n} ---\n{t}\n"
             if budget - len(chunk) < 0:
-                parts.append(f"--- page {n} ---\n{t[:max(0, budget)]}\n")
+                parts.append(f"--- file page {n} ---\n{t[:max(0, budget)]}\n")
                 break
             parts.append(chunk)
             budget -= len(chunk)
@@ -673,7 +679,8 @@ def run_manual(call: Call, f: dict, data: bytes, expected: str) -> dict:
         if not items:
             continue
         group = {"title": str(g.get("title") or "Preventive maintenance").strip()[:200], "interval_value": value,
-                 "interval_unit": unit or "month", "est_minutes": _int(g.get("est_minutes")), "items": items, "spare_parts": parts_}
+                 "interval_unit": unit or "month", "est_minutes": _int(g.get("est_minutes")),
+                 "hours_interval": _int(g.get("hours_interval")), "items": items, "spare_parts": parts_}
         fields = {"title": group["title"], "interval": f"{value} {group['interval_unit']}",
                   "items": [f"{i['item_type']}: {i['parameter']}" for i in items], "spare_parts": [sp["name"] for sp in parts_]}
         s = store_suggestion(call, "manual", p, out["model"], {"fields": fields, "group": group}, file_id=str(f["id"]),
