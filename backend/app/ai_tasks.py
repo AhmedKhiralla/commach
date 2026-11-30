@@ -266,13 +266,46 @@ Return JSON:
   "environment": {{"temperature": "e.g. 21.3 °C", "humidity": "e.g. 45 %RH"}},
   "standards": [{{"description": "...", "id": "...", "certificate_no": "...", "due_date": "YYYY-MM-DD or null"}}],
   "readings": [{{"parameter": "...", "nominal": number, "unit": "...", "as_found": number or null,
-                 "as_left": number or null, "error": number or null, "uncertainty": number or null,
+                 "as_left": number or null, "error": number or null, "error_unit": "unit of the error column as printed",
+                 "uncertainty": number or null, "uncertainty_unit": "unit of the uncertainty column as printed",
                  "tolerance": "as printed or null"}}],
   "conformity": "the statement of conformity as printed, or null",
   "technician": "name of the person who calibrated, or null",
   "notes": "anything the reviewer should check (unreadable cells, stamps over text, missing pages)"}}
 If the certificate gives only one reading per point (no adjustment), put it in as_found and leave as_left null.
-If it gives a reading "before adjustment" and "after adjustment", those are as_found and as_left."""
+If it gives a reading "before adjustment" and "after adjustment", those are as_found and as_left.
+Columns often use different units (readings in g, error and uncertainty in mg): give each number exactly as printed and
+its own unit in unit / error_unit / uncertainty_unit; never convert."""
+
+
+UNIT_SCALE = {  # unit -> (quantity, factor to the base unit)
+    "ug": ("mass", 1e-6), "mg": ("mass", 1e-3), "g": ("mass", 1.0), "kg": ("mass", 1e3), "t": ("mass", 1e6),
+    "pa": ("pressure", 1.0), "hpa": ("pressure", 100.0), "kpa": ("pressure", 1e3), "mpa": ("pressure", 1e6),
+    "mbar": ("pressure", 100.0), "bar": ("pressure", 1e5), "psi": ("pressure", 6894.757), "mmhg": ("pressure", 133.322),
+    "um": ("length", 1e-6), "mm": ("length", 1e-3), "cm": ("length", 1e-2), "m": ("length", 1.0),
+    "c": ("temperature", 1.0), "degc": ("temperature", 1.0), "k": ("temperature", 1.0), "f": ("temperature", 5 / 9),
+    "ms": ("time", 1e-3), "s": ("time", 1.0), "sec": ("time", 1.0), "min": ("time", 60.0), "h": ("time", 3600.0),
+    "ul": ("volume", 1e-6), "ml": ("volume", 1e-3), "l": ("volume", 1.0),
+    "rh": ("humidity", 1.0), "%rh": ("humidity", 1.0), "ph": ("ph", 1.0), "rpm": ("speed", 1.0),
+}
+
+
+def _unit_key(u) -> str:
+    t = str(u or "").strip().lower().replace("µ", "u").replace("μ", "u").replace("°", "").replace(" ", "")
+    return {"degreesc": "c", "deg.c": "c", "gram": "g", "grams": "g", "milligram": "mg", "kilogram": "kg"}.get(t, t)
+
+
+def convert_unit(value, from_unit, to_unit):
+    """value in from_unit expressed in to_unit; the value unchanged when either unit is missing or they are the same;
+    None when the units cannot be converted (different quantities or unknown)."""
+    if value is None:
+        return None
+    f, t = _unit_key(from_unit), _unit_key(to_unit)
+    if not f or not t or f == t:
+        return value
+    if f not in UNIT_SCALE or t not in UNIT_SCALE or UNIT_SCALE[f][0] != UNIT_SCALE[t][0]:
+        return None
+    return value * UNIT_SCALE[f][1] / UNIT_SCALE[t][1]
 
 
 def _num(v):
@@ -351,10 +384,26 @@ def run_certificate(call: Call, task: dict, f: dict, data: bytes) -> dict:
                     best = i
         if best is not None:
             used.add(best)
-            r = readings[best]
+            r = dict(readings[best])
+            point_unit = row.get("unit") or r.get("unit")
+            for k in ("as_found", "as_left"):
+                if r[k] is not None and r.get("unit"):
+                    c = convert_unit(r[k], r.get("unit"), point_unit)
+                    r[k] = c if c is not None else r[k]
+            for k in ("error", "uncertainty"):
+                unit = r.get(f"{k}_unit") or r.get("unit")
+                if r[k] is not None:
+                    c = convert_unit(r[k], unit, point_unit)
+                    if c is None:
+                        r[f"{k}_unit_problem"] = f"{unit} → {point_unit}"
+                        r[k] = None
+                    else:
+                        r[k] = c
             mapped.append({"seq": row["seq"], "as_found": r["as_found"] if r["as_found"] is not None else
                            (nominal + r["error"] if r["error"] is not None else None),
-                           "as_left": r["as_left"], "uncertainty": r["uncertainty"]})
+                           "as_left": r["as_left"], "uncertainty": r["uncertainty"],
+                           **({"unit_problem": r.get("uncertainty_unit_problem") or r.get("error_unit_problem")}
+                              if r.get("uncertainty_unit_problem") or r.get("error_unit_problem") else {})})
         else:
             mapped.append({"seq": row["seq"], "as_found": None, "as_left": None, "uncertainty": None, "missing": True})
     extra = [r for i, r in enumerate(readings) if i not in used]
@@ -417,7 +466,13 @@ def certificate_checks(call: Call, task: dict, x: dict, mapped: list, extra: lis
             if ratio is not None and ratio < float(st["uncertainty_ratio_min"]):
                 low_ratio.append({"seq": m["seq"], "ratio": round(ratio, 2)})
     add("tolerance", "ok" if not oot else "fail", out=oot)
-    add("uncertainty", "ok" if not low_ratio else "warn", low=low_ratio, minimum=st["uncertainty_ratio_min"])
+    unit_problems = [{"seq": m["seq"], "units": m["unit_problem"]} for m in mapped if m.get("unit_problem")]
+    # a ratio far below 1 almost always means the uncertainty is in another unit than the readings: say so, not "low"
+    suspect = [x for x in low_ratio if x["ratio"] < 0.1]
+    if unit_problems or (suspect and len(suspect) == len(low_ratio)):
+        add("uncertainty", "warn", units=True, low=low_ratio, unit_problems=unit_problems, minimum=st["uncertainty_ratio_min"])
+    else:
+        add("uncertainty", "ok" if not low_ratio else "warn", low=low_ratio, minimum=st["uncertainty_ratio_min"])
     conf = str(x.get("conformity") or "").lower()
     if conf:
         lab_pass = any(w in conf for w in ("pass", "conform", "within", "complies", "مطابق", "ضمن"))

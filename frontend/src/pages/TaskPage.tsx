@@ -247,6 +247,14 @@ export function TaskPage({ taskId }: { taskId: string }) {
       if (!m || m.missing) return r;
       return { ...r, as_found: s(m.as_found), as_left: s(m.as_left), uncertainty: s(m.uncertainty) || r.uncertainty };
     }));
+    // the lab's own reference standards, as printed on the certificate (kept next to any chosen from the register)
+    const certStds = ((ai.extracted?.standards ?? []) as { description?: string | null; id?: string | null; certificate_no?: string | null;
+      due_date?: string | null }[]).filter((y) => y.description || y.id);
+    if (certStds.length) {
+      setStds((ss) => [...ss.filter((y) => y.standard_asset_id), ...certStds.map((y) => ({ standard_asset_id: null,
+        description: [y.description, y.id].filter(Boolean).join(" · ").slice(0, 300), cert_ref: y.certificate_no ?? "",
+        valid_until: y.due_date && /^\d{4}-\d{2}-\d{2}$/.test(y.due_date) ? y.due_date : null }))]);
+    }
     setAiApplied(ai.suggestion.id); setDirty(true);
     toast(t("cert.applied"));
   };
@@ -275,7 +283,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
       case "serial": return t("cert.m.serial", { certificate: s(v.certificate) || "?", register: s(v.register) || "?" });
       case "coverage": return v.no_points ? t("cert.m.noPoints", { n: v.extra }) : t("cert.m.coverage", { found: v.found, expected: v.expected });
       case "tolerance": return (v.out as number[]).length ? t("cert.m.tolerance", { out: (v.out as number[]).join(", ") }) : "";
-      case "uncertainty": return (v.low as unknown[]).length ? t("cert.m.uncertainty", { minimum: v.minimum, low: (v.low as { seq: number; ratio: number }[]).map((y) => `${y.seq} (${y.ratio}:1)`).join(", ") }) : "";
+      case "uncertainty": if (v.units) return t("cert.m.uncertaintyUnits");
+        return (v.low as unknown[]).length ? t("cert.m.uncertainty", { minimum: v.minimum, low: (v.low as { seq: number; ratio: number }[]).map((y) => `${y.seq} (${y.ratio}:1)`).join(", ") }) : "";
       case "date": return v.date ? day(v.date) : "";
       case "accreditation": return s(v.register ?? v.certificate ?? v.expired);
       case "standards": return t("cert.m.standards", { count: v.count });
@@ -487,6 +496,9 @@ export function TaskPage({ taskId }: { taskId: string }) {
                             onChange={(e) => { const v = e.target.value; setStds((ss) => ss.map((z, j) => (j === i ? { ...z, description: v } : z))); setDirty(true); }} />}
                           <input className="input narrow" aria-label={t("task.std.cert")} placeholder={t("task.std.cert")} value={y.cert_ref ?? ""}
                             onChange={(e) => { const v = e.target.value; setStds((ss) => ss.map((z, j) => (j === i ? { ...z, cert_ref: v } : z))); setDirty(true); }} />
+                          {!y.standard_asset_id && <input className="input narrow" type="date" aria-label={t("task.std.valid")} title={t("task.std.valid")}
+                            value={y.valid_until ?? ""}
+                            onChange={(e) => { const v = e.target.value; setStds((ss) => ss.map((z, j) => (j === i ? { ...z, valid_until: v || null } : z))); setDirty(true); }} />}
                           <Button size="sm" variant="ghost" iconOnly aria-label={t("common.delete")} icon={<LuTrash2 />} onClick={() => { setStds((ss) => ss.filter((_, j) => j !== i)); setDirty(true); }} />
                         </div>
                       ) : (

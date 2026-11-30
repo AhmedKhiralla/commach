@@ -56,7 +56,7 @@ REQUIREMENTS = [
     ("URS-CAL-04", "Calibration", "Out-of-tolerance results quarantine the instrument and open an impact assessment.",
      "", ["test_oot_adjusted_and_fail"]),
     ("URS-CAL-05", "Calibration", "External vendors: send, return, certificate; the certificate AI proposes readings that a person checks.",
-     "Annex 11 §5", ["test_external_vendor_with_certificate_ai"]),
+     "Annex 11 §5", ["test_external_vendor_with_certificate_ai", "test_convert_unit", "test_uncertainty_ratio_and_unit_mixups"]),
     ("URS-CAL-06", "Calibration", "Overdue work is counted; tasks can be cancelled and schedules ended.", "", ["test_cancel_overdue_and_counts"]),
 
     # ---------------------------------------------------------------- preventive maintenance
@@ -135,6 +135,8 @@ TESTS = {
     "test_schedules_and_internal_calibration": ("A schedule creates the task; readings give the verdict; signed completion creates the next task.", "Verdict pass; next due date per floating rule."),
     "test_oot_adjusted_and_fail": ("Out-of-tolerance results give adjusted or fail; fail quarantines the asset and opens an impact assessment.", "Asset quarantined; impact assessment created."),
     "test_external_vendor_with_certificate_ai": ("External calibration: send to vendor, certificate read by AI, checked and completed.", "Readings mapped; checks reported; completion signed."),
+    "test_convert_unit": ("Readings, errors and uncertainties printed in different units are converted to the point's unit (mass, pressure, length, temperature, time, volume).", "Conversions exact; incompatible or unknown units refused."),
+    "test_uncertainty_ratio_and_unit_mixups": ("The test uncertainty ratio is computed in the point's unit; a ratio far below 1 is reported as a probable unit mix-up, not as a low ratio.", "5:1 OK; 3.3:1 warned as low; 0.06 g against ±0.2 mg warned as a unit problem."),
     "test_cancel_overdue_and_counts": ("Overdue work is counted on lists and sites; a cancelled task creates the next one; an ended schedule stops.", "Counts match; next task created; schedule inactive."),
     "test_pm_template_and_calendar": ("PM checklists are approved; due dates move off weekends and closures.", "Due dates on working days."),
     "test_plan_approval_releases_work": ("The annual plan is reviewed and approved by two different people before tasks can start.", "Work refused before approval; allowed after; same person refused twice."),
