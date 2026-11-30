@@ -214,6 +214,8 @@ def test_manual_ai_drafts_checklists(plant, fake_ai):
     assert g["items"][2]["page_ref"] == "7" and g["spare_parts"][0]["qty"] == 1
     assert out["groups"][1]["interval_value"] == 12 and out["groups"][1]["hours_interval"] == 4000
     assert g["hours_interval"] is None
+    assert "NOT page numbers" in prompt
+    assert out["equipment_mismatch"] is False and out["warnings"] == []   # Fette P1200 manual for a Fette P1200 press
     # the user turns a group into a draft checklist, changing one item
     items = [dict(i) for i in g["items"]]
     items[0]["parameter"] = "Lubricate cam tracks (Klüber grease)"
@@ -225,3 +227,12 @@ def test_manual_ai_drafts_checklists(plant, fake_ai):
     assert t["status"] == "draft" and t["source_filename"] == "manual.pdf" and t["ai_suggestion_id"] == g["suggestion"]["id"]
     assert sup.post("/api/templates", {"kind": "pm", "code": "PM-TPX-M2", "title": "x", "items": items,
                                        "ai_suggestion_id": g["suggestion"]["id"]})[0] == 409   # a suggestion is used once
+
+
+def test_manual_equipment_mismatch_is_flagged():
+    from app.ai_tasks import equipment_mismatch
+    asset = {"code": "FBD-01", "manufacturer": "Glatt", "model": "WSG 200"}
+    msg = equipment_mismatch(asset, {"manufacturer": "Nilotek Process Systems", "model": "NFB-200"})
+    assert msg and "Nilotek" in msg and "Glatt" in msg and "FBD-01" in msg
+    assert equipment_mismatch(asset, {"manufacturer": "GLATT GmbH", "model": "WSG-200"}) is None   # same, other spelling
+    assert equipment_mismatch(asset, {}) is None and equipment_mismatch(None, {"model": "x"}) is None

@@ -1942,3 +1942,5 @@ a.cm-tree-name:hover { color: var(--brand); text-decoration: underline; }
 .cm-sys .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cm-focus { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 12px; border: 1px solid var(--warn); border-radius: var(--r-md); background: var(--warn-soft, transparent); }
 .cm-focus .grow { flex: 1; }
+.cm-man-warn { margin: 6px 0 0; padding-inline-start: 18px; display: grid; gap: 4px; }
+.cm-man-warn .badge { margin-inline-end: 4px; }

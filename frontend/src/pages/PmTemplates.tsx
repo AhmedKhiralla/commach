@@ -204,7 +204,8 @@ interface Group {
   suggestion: { id: string; model: string }; title: string; interval_value: number; interval_unit: string; est_minutes: number | null; hours_interval?: number | null;
   items: Item[]; spare_parts: SparePart[];
 }
-interface ManualOut { groups: Group[]; equipment: Record<string, string>; notes: string; pages_read: number; pages_total: number; mode: string }
+interface ManualWarning { kind: "equipment_mismatch" | "interval_converted" | "unreadable" | "other"; text: string }
+interface ManualOut { groups: Group[]; equipment: Record<string, string>; warnings?: ManualWarning[]; equipment_mismatch?: boolean; notes: string; pages_read: number; pages_total: number; mode: string }
 
 export function ManualSheet({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { t, lang } = useI18n();
@@ -219,6 +220,7 @@ export function ManualSheet({ onClose, onDone }: { onClose: () => void; onDone: 
   const [drafts, setDrafts] = useState<{ on: boolean; code: string; title: string; iv: string; iu: string; items: IF[]; parts: PF[] }[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   useEffect(() => {
     get<{ items: AssetRow[] }>("/api/assets?pm=1&top=1&page_size=500&sort=code").then((r) => setAssets(r.items)).catch(() => {});
     get<{ items: AssetClass[] }>("/api/asset-classes").then((r) => setClasses(r.items.filter((c) => c.pm_default))).catch(() => {});
@@ -230,7 +232,7 @@ export function ManualSheet({ onClose, onDone }: { onClose: () => void; onDone: 
       const fid = fileId ?? (await upload<{ id: string }>(file, file.name, "manual")).id;
       setFileId(fid);
       const r = await post<ManualOut>("/api/ai/manual", { file_id: fid, asset_id: assetId || null });
-      setOut(r);
+      setOut(r); setConfirmed(false);
       const a = assets.find((x) => x.id === assetId);
       const stem = (a?.class_code ?? (r.equipment.model || "PM")).toUpperCase().replace(/[^A-Z0-9]+/g, "-").slice(0, 20);
       setDrafts(r.groups.map((g) => ({ on: true, code: `PM-${stem}-${g.interval_value}${g.interval_unit[0].toUpperCase()}`, title: g.title,
@@ -257,11 +259,13 @@ export function ManualSheet({ onClose, onDone }: { onClose: () => void; onDone: 
   };
   const set = (i: number, p: Partial<(typeof drafts)[number]>) => setDrafts((x) => x.map((y, j) => (j === i ? { ...y, ...p } : y)));
   const chosen = drafts.filter((d) => d.on).length;
+  const mustConfirm = !!out?.equipment_mismatch;
+  const warns = out?.warnings ?? [];
   return (
     <Sheet wide title={t("man.title")} lead={t("man.lead")} onClose={onClose} footer={<>
       <Button onClick={onClose}>{t("common.cancel")}</Button>
       {!out ? <Button variant="primary" icon={<LuSparkles />} busy={busy === "read"} disabled={!file} onClick={read}>{busy === "read" ? t("man.reading") : t("man.read")}</Button>
-        : <Button variant="primary" busy={busy === "create"} disabled={!chosen} onClick={create}>{t("man.create", { n: chosen })}</Button>}
+        : <Button variant="primary" busy={busy === "create"} disabled={!chosen || (mustConfirm && !confirmed)} onClick={create}>{t("man.create", { n: chosen })}</Button>}
     </>}>
       {err && <Notice tone="danger">{err}</Notice>}
       {!out && (
@@ -285,6 +289,20 @@ export function ManualSheet({ onClose, onDone }: { onClose: () => void; onDone: 
         <div className="stack">
           <Notice tone="ok">{t(out.mode === "vision" ? "man.foundScan" : "man.found", { n: out.groups.length, pages: out.pages_read })}
             {out.equipment?.model ? ` · ${[out.equipment.manufacturer, out.equipment.model].filter(Boolean).join(" ")}` : ""}</Notice>
+          {warns.length > 0 && (
+            <Notice tone={mustConfirm ? "danger" : "warn"}>
+              <strong>{t("man.checkFirst", { n: warns.length })}</strong>
+              <ul className="cm-man-warn">
+                {warns.map((w, i) => <li key={i}><Badge tone={w.kind === "equipment_mismatch" ? "danger" : "warn"}>{t(`man.w.${w.kind}` as StringKey)}</Badge> {w.text}</li>)}
+              </ul>
+              {mustConfirm && (
+                <label className="row small" style={{ gap: 8, marginTop: 6 }}>
+                  <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+                  <strong>{t("man.confirmManual")}</strong>
+                </label>
+              )}
+            </Notice>
+          )}
           {out.notes && <p className="small muted"><LuSparkles aria-hidden /> {t("man.notes")}: {out.notes}</p>}
           {drafts.map((d, i) => (
             <section key={i} className={`panel cm-man-group ${d.on ? "" : "off"}`}>

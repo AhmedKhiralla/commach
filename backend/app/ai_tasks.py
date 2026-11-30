@@ -547,7 +547,7 @@ def run_impact(call: Call, i: dict) -> dict:
 
 
 # ------------------------------------------------------------------ maintenance manual -> PM checklists
-PROMPTS["manual"] = "manual-v2"
+PROMPTS["manual"] = "manual-v3"
 
 MANUAL_PROMPT = """You read equipment maintenance manuals (operation and maintenance manuals, service manuals) for a GMP
 preventive-maintenance system. From the manual pages below, draft the preventive maintenance checklists the
@@ -556,8 +556,9 @@ N operating hours converted to the nearest calendar interval with a note).
 
 Rules:
 - Use only what the manual says. Every item and spare part carries the page number where it is written ("page"):
-  the page number printed on the manual page (header or footer, e.g. "42" or "9-3") when there is one, otherwise
-  the file page number from the "--- file page N ---" marker.
+  the page number printed on the manual page (header or footer, e.g. "Page 42", "42" or "9-3") when there is one,
+  otherwise the file page number from the "--- file page N ---" marker. Section numbers and "see section 9.4"
+  cross-references are NOT page numbers: put them in the item's "notes" (e.g. "Procedure: section 9.4").
 - Item types: "check" (inspect/clean/lubricate/tighten, answered OK / not OK), "reading" (a value to measure with
   "unit", "low_limit", "high_limit" when the manual gives them), "text" (a value to note, e.g. a counter), "photo".
 - Write each item as a short imperative instruction a technician can follow on a tablet.
@@ -574,9 +575,12 @@ Return JSON:
               "items": [{{"item_type": "check", "parameter": "...", "unit": null, "low_limit": null, "high_limit": null,
                          "page": "12", "notes": "..."}}],
               "spare_parts": [{{"name": "...", "part_no": "...", "qty": 1, "unit": "pcs", "page": "40", "notes": "..."}}]}}],
-  "notes": "what the reviewer should check (pages not readable, hours-based intervals converted, safety warnings)"}}
+  "warnings": [{{"kind": "equipment_mismatch | interval_converted | unreadable | other", "text": "one short sentence"}}],
+  "notes": "anything else the reviewer should know, short"}}
+"warnings" lists every point the reviewer must check before using the drafts: the manual is for other equipment than
+we expect, an interval was converted, pages could not be read, a limit was unclear. One warning per point.
 "equipment" is only what the manual says it covers; you do not change the asset record. If it differs from the
-equipment we expect, say so in "notes" so the reviewer can check the manual is the right one. For an interval given
+equipment we expect, add an "equipment_mismatch" warning so the reviewer can check the manual is the right one. For an interval given
 as "N months or H operating hours, whichever comes first", also put the hours in that group's "hours_interval" (a
 number) so the schedule can be set to fall due after H run-hours too.
 
@@ -597,7 +601,25 @@ def manual_pages(data: bytes, max_pages: int = 80) -> tuple[list[tuple[int, str]
     return out, len(pdf)
 
 
-def run_manual(call: Call, f: dict, data: bytes, expected: str) -> dict:
+def _norm(v) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(v or "").lower())
+
+
+def equipment_mismatch(asset: dict | None, equipment: dict) -> str | None:
+    """Compare the asset's maker/model with what the manual says it covers. Text for the reviewer, or None."""
+    if not asset:
+        return None
+    diffs = []
+    for key, label in (("manufacturer", "manufacturer"), ("model", "model")):
+        mine, theirs = _norm(asset.get(key)), _norm(equipment.get(key))
+        if mine and theirs and mine not in theirs and theirs not in mine:
+            diffs.append(f"{label} {equipment.get(key)} (asset {asset['code']}: {asset.get(key)})")
+    if not diffs:
+        return None
+    return "The manual is for " + " and ".join(diffs) + ". Confirm it is the right manual before using these checklists."
+
+
+def run_manual(call: Call, f: dict, data: bytes, expected: str, asset: dict | None = None) -> dict:
     """Draft PM checklists from a manual. One suggestion per frequency group; nothing is saved as a template."""
     p = provider_for(call, "ai_manual")
     mode = "text"
@@ -686,7 +708,19 @@ def run_manual(call: Call, f: dict, data: bytes, expected: str) -> dict:
         s = store_suggestion(call, "manual", p, out["model"], {"fields": fields, "group": group}, file_id=str(f["id"]),
                              input_sha=f["sha256"])
         groups.append({"suggestion": s, **group})
-    return {"groups": groups, "equipment": x.get("equipment") or {}, "notes": str(x.get("notes") or "")[:2000],
+    warnings = []
+    for w in (x.get("warnings") or [])[:20]:
+        if isinstance(w, dict) and str(w.get("text") or "").strip():
+            k = w.get("kind") if w.get("kind") in ("equipment_mismatch", "interval_converted", "unreadable", "other") else "other"
+            warnings.append({"kind": k, "text": str(w["text"]).strip()[:400]})
+    equipment = x.get("equipment") if isinstance(x.get("equipment"), dict) else {}
+    mm = equipment_mismatch(asset, equipment)
+    if mm and not any(w["kind"] == "equipment_mismatch" for w in warnings):
+        warnings.insert(0, {"kind": "equipment_mismatch", "text": mm})
+    warnings.sort(key=lambda w: w["kind"] != "equipment_mismatch")
+    return {"groups": groups, "equipment": equipment, "warnings": warnings,
+            "equipment_mismatch": bool(mm) or any(w["kind"] == "equipment_mismatch" for w in warnings),
+            "notes": str(x.get("notes") or "")[:2000],
             "pages_read": pages_read, "pages_total": total, "mode": mode}
 
 

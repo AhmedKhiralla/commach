@@ -76,7 +76,7 @@ def manual(call: Call):
     f, data = read_bytes(call, b.file_id)
     if not (f["mime"] == "application/pdf" or f["mime"].startswith("image/")):
         raise ApiError(422, "bad_file", "Upload the manual as a PDF (or a photo of the maintenance table).")
-    expected = ""
+    expected, a = "", None
     if b.asset_id:
         a = call.tx.one("SELECT a.code, a.name_en, a.manufacturer, a.model, c.name_en AS class_name FROM assets a"
                         " JOIN asset_classes c ON c.id = a.class_id WHERE a.id = %s::uuid", b.asset_id)
@@ -84,4 +84,4 @@ def manual(call: Call):
             expected = f"{a['code']} {a['name_en']} ({a['class_name']}), manufacturer {a['manufacturer'] or '?'}, model {a['model'] or '?'}"
     elif b.class_id:
         expected = call.tx.val("SELECT name_en FROM asset_classes WHERE id = %s::uuid", b.class_id) or ""
-    return run_manual(call, f, data, expected or "not given")
+    return run_manual(call, f, data, expected or "not given", asset=a)
