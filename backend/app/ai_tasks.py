@@ -547,7 +547,7 @@ def run_impact(call: Call, i: dict) -> dict:
 
 
 # ------------------------------------------------------------------ maintenance manual -> PM checklists
-PROMPTS["manual"] = "manual-v3"
+PROMPTS["manual"] = "manual-v4"
 
 MANUAL_PROMPT = """You read equipment maintenance manuals (operation and maintenance manuals, service manuals) for a GMP
 preventive-maintenance system. From the manual pages below, draft the preventive maintenance checklists the
@@ -555,10 +555,9 @@ manufacturer asks for, grouped by frequency (for example daily, weekly, monthly,
 N operating hours converted to the nearest calendar interval with a note).
 
 Rules:
-- Use only what the manual says. Every item and spare part carries the page number where it is written ("page"):
-  the page number printed on the manual page (header or footer, e.g. "Page 42", "42" or "9-3") when there is one,
-  otherwise the file page number from the "--- file page N ---" marker. Section numbers and "see section 9.4"
-  cross-references are NOT page numbers: put them in the item's "notes" (e.g. "Procedure: section 9.4").
+- Use only what the manual says. Every item and spare part says where it is written: "file_page" is the number N of
+  the "--- file page N ---" marker above the text it comes from (always give it), and "section" is the manual's own
+  task or section number if it has one (e.g. "9.1.4"). Do not put section numbers in "file_page".
 - Item types: "check" (inspect/clean/lubricate/tighten, answered OK / not OK), "reading" (a value to measure with
   "unit", "low_limit", "high_limit" when the manual gives them), "text" (a value to note, e.g. a counter), "photo".
 - Write each item as a short imperative instruction a technician can follow on a tablet.
@@ -573,8 +572,8 @@ Return JSON:
   "groups": [{{"title": "e.g. Monthly preventive maintenance", "interval_value": 1, "interval_unit": "month",
               "est_minutes": number or null, "hours_interval": number or null,
               "items": [{{"item_type": "check", "parameter": "...", "unit": null, "low_limit": null, "high_limit": null,
-                         "page": "12", "notes": "..."}}],
-              "spare_parts": [{{"name": "...", "part_no": "...", "qty": 1, "unit": "pcs", "page": "40", "notes": "..."}}]}}],
+                         "file_page": 1, "section": "9.1.4", "notes": "..."}}],
+              "spare_parts": [{{"name": "...", "part_no": "...", "qty": 1, "unit": "pcs", "file_page": 1, "section": "9.2", "notes": "..."}}]}}],
   "warnings": [{{"kind": "equipment_mismatch | interval_converted | unreadable | other", "text": "one short sentence"}}],
   "notes": "anything else the reviewer should know, short"}}
 "warnings" lists every point the reviewer must check before using the drafts: the manual is for other equipment than
@@ -601,7 +600,7 @@ def manual_pages(data: bytes, max_pages: int = 80) -> tuple[list[tuple[int, str]
     return out, len(pdf)
 
 
-def _norm(v) -> str:
+def _ident(v) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(v or "").lower())
 
 
@@ -611,12 +610,41 @@ def equipment_mismatch(asset: dict | None, equipment: dict) -> str | None:
         return None
     diffs = []
     for key, label in (("manufacturer", "manufacturer"), ("model", "model")):
-        mine, theirs = _norm(asset.get(key)), _norm(equipment.get(key))
+        mine, theirs = _ident(asset.get(key)), _ident(equipment.get(key))
         if mine and theirs and mine not in theirs and theirs not in mine:
             diffs.append(f"{label} {equipment.get(key)} (asset {asset['code']}: {asset.get(key)})")
     if not diffs:
         return None
     return "The manual is for " + " and ".join(diffs) + ". Confirm it is the right manual before using these checklists."
+
+
+PRINTED_RE = re.compile(r"\b(?:page|p\.|pg\.?|صفحة)\s*(\d{1,4}(?:[-–.]\d{1,4})?)(?:\s*(?:of|/|من)\s*\d+)?", re.I)
+
+
+def printed_page(text: str) -> str | None:
+    """The page number printed on a manual page: "Page 42", "Page 9-3 of 20", or a bare number ending the page."""
+    m = PRINTED_RE.findall(text or "")
+    if m:
+        return m[-1].replace("–", "-")
+    tail = (text or "").split()[-1:] or [""]
+    return tail[0] if re.fullmatch(r"\d{1,4}|\d{1,3}-\d{1,3}", tail[0]) else None
+
+
+def _where(x: dict, printed: dict, mode: str, notes_len: int) -> dict:
+    """page_ref from the file page the AI names, using the number printed on that page; the manual's section
+    number goes into the notes. In vision mode (no text) the AI's own page is kept."""
+    notes = str(x.get("notes") or "").strip()
+    section = str(x.get("section") or "").strip()[:30]
+    fp = _int(x.get("file_page"))
+    if mode == "vision" or not printed:
+        page = str(x.get("page") or x.get("file_page") or "").strip()[:40] or None
+    else:
+        if fp not in printed:
+            fp = next(iter(printed)) if len(printed) == 1 else None
+        page = (printed.get(fp) or str(fp)) if fp else None
+    if section and section not in notes:
+        notes = f"Section {section}" + (f" – {notes}" if notes else "")
+    return {"page_ref": page, "notes": notes[:notes_len] or None}
 
 
 def run_manual(call: Call, f: dict, data: bytes, expected: str, asset: dict | None = None) -> dict:
@@ -631,12 +659,14 @@ def run_manual(call: Call, f: dict, data: bytes, expected: str, asset: dict | No
         text_len = sum(len(t) for _, t in pages)
     else:
         pages, total, text_len = [], 1, 0
+    printed: dict[int, str | None] = {}
     if text_len >= 400:
         budget, parts = 48000, []
         for n, t in pages:
             if not t:
                 continue
             chunk = f"--- file page {n} ---\n{t}\n"
+            printed[n] = printed_page(t)
             if budget - len(chunk) < 0:
                 parts.append(f"--- file page {n} ---\n{t[:max(0, budget)]}\n")
                 break
@@ -691,13 +721,13 @@ def run_manual(call: Call, f: dict, data: bytes, expected: str, asset: dict | No
                 lo, hi = hi, lo
             items.append({"item_type": t, "parameter": str(it["parameter"]).strip()[:200], "unit": (str(it.get("unit") or "").strip() or None),
                           "low_limit": lo if t == "reading" else None, "high_limit": hi if t == "reading" else None,
-                          "page_ref": str(it.get("page") or "").strip()[:40] or None, "notes": str(it.get("notes") or "").strip()[:500] or None})
+                          **_where(it, printed, mode, 500)})
         parts_ = []
         for sp in (g.get("spare_parts") or [])[:60]:
             if isinstance(sp, dict) and str(sp.get("name") or "").strip():
                 parts_.append({"name": str(sp["name"]).strip()[:200], "part_no": str(sp.get("part_no") or "").strip()[:80] or None,
                                "qty": _num(sp.get("qty")), "unit": str(sp.get("unit") or "").strip()[:20] or None,
-                               "page_ref": str(sp.get("page") or "").strip()[:40] or None, "notes": str(sp.get("notes") or "").strip()[:300] or None})
+                               **_where(sp, printed, mode, 300)})
         if not items:
             continue
         group = {"title": str(g.get("title") or "Preventive maintenance").strip()[:200], "interval_value": value,

@@ -15,8 +15,8 @@ cases listed; `python -m validation.run_oq` executes them and prints the signed-
 | URS-CFG-01 | Configuration | Company settings (features, terminology, AI provider and limits, security policy) are validated before they are saved. | Annex 11 §4 | OQ-013 `test_settings_roundtrip` |
 | URS-AUD-02 | Audit trail | The audit trail cannot be changed or deleted, and tampering is detectable. | 11.10(e); Annex 11 §9 | OQ-006 `test_audit_trail_is_append_only`, OQ-016 `test_audit_trail_hash_chain` |
 | URS-AUD-03 | Audit trail | The audit trail can be reviewed and exported; exports are themselves recorded. | 11.10(b), 11.10(e) | OQ-012 `test_audit_export_logs_event` |
-| URS-SIG-01 | E-signatures | Status changes, approvals and completions are signed with e-mail and password, show the signer, time and meaning, and are linked to the record. | 11.50, 11.70, 11.200(a) | OQ-021 `test_status_needs_signature_and_role`, OQ-035 `test_templates_approval_and_versions`, OQ-036 `test_schedules_and_internal_calibration`, OQ-054 `test_block_designer_draft_approve_version` |
-| URS-SIG-02 | E-signatures | Four eyes: reviews and second approvals are signed by a different person with the right role. | 11.10(g) | OQ-043 `test_plan_approval_releases_work`, OQ-051 `test_reschedule_with_approval` |
+| URS-SIG-01 | E-signatures | Status changes, approvals and completions are signed with e-mail and password, show the signer, time and meaning, and are linked to the record. | 11.50, 11.70, 11.200(a) | OQ-021 `test_status_needs_signature_and_role`, OQ-035 `test_templates_approval_and_versions`, OQ-036 `test_schedules_and_internal_calibration`, OQ-055 `test_block_designer_draft_approve_version` |
+| URS-SIG-02 | E-signatures | Four eyes: reviews and second approvals are signed by a different person with the right role. | 11.10(g) | OQ-043 `test_plan_approval_releases_work`, OQ-052 `test_reschedule_with_approval` |
 | URS-REG-01 | Asset register | Optional hierarchy group → site → building → area → room, production lines and departments, with consistency rules. | Annex 11 §4 | OQ-018 `test_hierarchy_rules`, OQ-022 `test_tree_counts` |
 | URS-REG-02 | Asset register | Assets of every kind (machines, equipment, instruments, tools, gauges, sensors) with classes, components and vendors. | — | OQ-017 `test_default_classes_seeded`, OQ-020 `test_asset_create_and_components`, OQ-019 `test_vendor_with_contacts` |
 | URS-REG-03 | Asset register | Asset statuses change only along allowed paths, by authorised roles, with a signature and a reason. | 11.10(f), 11.10(g) | OQ-021 `test_status_needs_signature_and_role` |
@@ -31,18 +31,18 @@ cases listed; `python -m validation.run_oq` executes them and prints the signed-
 | URS-CAL-06 | Calibration | Overdue work is counted; tasks can be cancelled and schedules ended. | — | OQ-041 `test_cancel_overdue_and_counts` |
 | URS-PM-01 | Maintenance | PM checklists and a working calendar (weekends, closures) for due dates. | — | OQ-042 `test_pm_template_and_calendar` |
 | URS-PM-02 | Maintenance | Annual plans are reviewed and approved before work is released; plans print as PDF. | 11.10(f) | OQ-043 `test_plan_approval_releases_work`, OQ-044 `test_plan_pdf` |
-| URS-PM-03 | Maintenance | The AI drafts checklists from equipment manuals for a person to approve. | Annex 11 §5 | OQ-045 `test_manual_ai_drafts_checklists`, OQ-046 `test_manual_equipment_mismatch_is_flagged` |
-| URS-NOT-01 | Notifications | Reminders, escalation by level with deviations, daily e-mail summary. | — | OQ-047 `test_escalation_deviation_and_digest`, OQ-048 `test_todo_and_notify_settings`, OQ-049 `test_deviation_ready_when_work_done` |
-| URS-NOT-02 | Notifications | A private, revocable calendar feed for Google Calendar or Outlook. | — | OQ-050 `test_calendar_feed` |
-| URS-NOT-03 | Notifications | Rescheduling only with supervisor (and QA beyond the window) approval. | 11.10(f) | OQ-051 `test_reschedule_with_approval` |
-| URS-NOT-04 | Notifications | Delegation for leave and handover of a leaving user's work. | — | OQ-052 `test_delegation_and_handover` |
-| URS-FRM-01 | Forms | Company forms (block designer or Word template) are approved and versioned as controlled documents. | 11.10(k) | OQ-054 `test_block_designer_draft_approve_version`, OQ-055 `test_word_template_merge` |
-| URS-FRM-02 | Forms | Every print is a numbered controlled copy, logged with its checksum. | 11.10(b), 11.10(e) | OQ-053 `test_print_controlled_copies` |
-| URS-ANA-01 | Analysis | Results analysis, drift with projected limit crossing, and interval recommendations. | — | OQ-056 `test_kpis_drift_and_intervals` |
-| URS-ANA-02 | Analysis | Run-hours triggers: work falls due after N run-hours or at its date, whichever is first. | — | OQ-057 `test_run_hours_trigger` |
-| URS-INT-01 | Integration | Connected apps (Complanning) read the register and events, and send the production plan and run-hours, with a revocable key. | 11.10(d) | OQ-030 `test_integration_api`, OQ-058 `test_complanning_connection` |
-| URS-OPS-01 | Operation | After each deployment the platform owner can check the database, migrations, row-level security, audit-chain integrity, stored files, e-mail, AI, scheduler and settings. | 11.10(a), 11.10(c); Annex 11 §11 | OQ-059 `test_system_check` |
-| URS-AI-01 | AI assistant | Ask ComMach answers from read-only look-ups run with the user's own access, and logs every question. | Annex 11 §5 | OQ-060 `test_assistant` |
+| URS-PM-03 | Maintenance | The AI drafts checklists from equipment manuals for a person to approve. | Annex 11 §5 | OQ-045 `test_manual_ai_drafts_checklists`, OQ-047 `test_manual_equipment_mismatch_is_flagged`, OQ-046 `test_printed_page_numbers` |
+| URS-NOT-01 | Notifications | Reminders, escalation by level with deviations, daily e-mail summary. | — | OQ-048 `test_escalation_deviation_and_digest`, OQ-049 `test_todo_and_notify_settings`, OQ-050 `test_deviation_ready_when_work_done` |
+| URS-NOT-02 | Notifications | A private, revocable calendar feed for Google Calendar or Outlook. | — | OQ-051 `test_calendar_feed` |
+| URS-NOT-03 | Notifications | Rescheduling only with supervisor (and QA beyond the window) approval. | 11.10(f) | OQ-052 `test_reschedule_with_approval` |
+| URS-NOT-04 | Notifications | Delegation for leave and handover of a leaving user's work. | — | OQ-053 `test_delegation_and_handover` |
+| URS-FRM-01 | Forms | Company forms (block designer or Word template) are approved and versioned as controlled documents. | 11.10(k) | OQ-055 `test_block_designer_draft_approve_version`, OQ-056 `test_word_template_merge` |
+| URS-FRM-02 | Forms | Every print is a numbered controlled copy, logged with its checksum. | 11.10(b), 11.10(e) | OQ-054 `test_print_controlled_copies` |
+| URS-ANA-01 | Analysis | Results analysis, drift with projected limit crossing, and interval recommendations. | — | OQ-057 `test_kpis_drift_and_intervals` |
+| URS-ANA-02 | Analysis | Run-hours triggers: work falls due after N run-hours or at its date, whichever is first. | — | OQ-058 `test_run_hours_trigger` |
+| URS-INT-01 | Integration | Connected apps (Complanning) read the register and events, and send the production plan and run-hours, with a revocable key. | 11.10(d) | OQ-030 `test_integration_api`, OQ-059 `test_complanning_connection` |
+| URS-OPS-01 | Operation | After each deployment the platform owner can check the database, migrations, row-level security, audit-chain integrity, stored files, e-mail, AI, scheduler and settings. | 11.10(a), 11.10(c); Annex 11 §11 | OQ-060 `test_system_check` |
+| URS-AI-01 | AI assistant | Ask ComMach answers from read-only look-ups run with the user's own access, and logs every question. | Annex 11 §5 | OQ-061 `test_assistant` |
 
 ## OQ test cases
 
@@ -93,18 +93,19 @@ cases listed; `python -m validation.run_oq` executes them and prints the signed-
 | OQ-043 | `test_plan_approval_releases_work` | The annual plan is reviewed and approved by two different people before tasks can start. | Work refused before approval; allowed after; same person refused twice. |
 | OQ-044 | `test_plan_pdf` | The annual plan prints as a PDF. | Valid PDF with the plan rows. |
 | OQ-045 | `test_manual_ai_drafts_checklists` | The AI drafts PM checklists from a manual; a person creates the checklist from the draft. | Draft groups, items and spare parts; checklist created. |
-| OQ-046 | `test_manual_equipment_mismatch_is_flagged` | A manual for another maker or model than the asset is flagged for the reviewer, whatever the AI says. | Mismatch text names both; same equipment in other spelling not flagged. |
-| OQ-047 | `test_escalation_deviation_and_digest` | Escalation levels 1–3 notify the right people; level 3 opens a deviation; the daily summary is e-mailed. | Notifications, deviation and e-mails as expected. |
-| OQ-048 | `test_todo_and_notify_settings` | My tasks shows each user's overdue, soon and to-accept work; e-mail preferences are saved. | Lists per user as expected; preferences read back. |
-| OQ-049 | `test_deviation_ready_when_work_done` | When the late work behind an open deviation is completed, QA approvers are notified at once (in the app and by e-mail) that it can be closed. | Notification linking the deviation with the result; My tasks marks it ready to close; e-mail queued. |
-| OQ-050 | `test_calendar_feed` | The private calendar feed lists the user's tasks without a session; a revoked address stops working. | Valid ICS with the user's tasks; HTTP 404 after revocation. |
-| OQ-051 | `test_reschedule_with_approval` | Reschedules need the supervisor, and QA beyond the window; the requester cannot approve. | Due date changes only after the required approvals. |
-| OQ-052 | `test_delegation_and_handover` | A delegate works the tasks without gaining signing authority; handover moves open work. | Tasks visible to delegate; signature still checks roles; handover counts. |
-| OQ-053 | `test_print_controlled_copies` | Printing a record gives a numbered controlled copy with the form version; the issue log cannot be changed. | Copy number, PDF text and immutable log. |
-| OQ-054 | `test_block_designer_draft_approve_version` | A designed form is drafted, previewed with a DRAFT mark, approved with a signature, frozen and versioned. | Approved form cannot change; default follows the new version. |
-| OQ-055 | `test_word_template_merge` | A Word template is merged with record data; unknown merge fields block approval. | Merged DOCX without placeholders; approval refused with the unknown fields. |
-| OQ-056 | `test_kpis_drift_and_intervals` | Results analysis, drift series and interval recommendations are computed from the records. | Rates consistent; recommendations with reasons. |
-| OQ-057 | `test_run_hours_trigger` | Meter readings bring forward work whose run-hours are used up; readings cannot go down or be changed. | Task due by run-hours; lower reading refused; UPDATE refused. |
-| OQ-058 | `test_complanning_connection` | Planned windows go out as events; the production plan and run-hours come in; PM shows the free slot. | Events present; plan stored; slot suggested; stale readings skipped. |
-| OQ-059 | `test_system_check` | The system check reports database, migrations, row security, audit chain and stored files as OK, and reports what is not configured; only the platform owner can run it. | Core checks OK; scheduler and e-mail reported as warnings on the test server; HTTP 403 for a company administrator. |
-| OQ-060 | `test_assistant` | Ask ComMach runs read-only look-ups with the user's access, answers with links and logs the question. | Answer with links; question log cannot be deleted. |
+| OQ-046 | `test_printed_page_numbers` | Checklist items cite the page number printed on the manual, read by ComMach from the page itself. | 'Page 42', 'Page 9-3 of 20' and a closing number are found; none when absent. |
+| OQ-047 | `test_manual_equipment_mismatch_is_flagged` | A manual for another maker or model than the asset is flagged for the reviewer, whatever the AI says. | Mismatch text names both; same equipment in other spelling not flagged. |
+| OQ-048 | `test_escalation_deviation_and_digest` | Escalation levels 1–3 notify the right people; level 3 opens a deviation; the daily summary is e-mailed. | Notifications, deviation and e-mails as expected. |
+| OQ-049 | `test_todo_and_notify_settings` | My tasks shows each user's overdue, soon and to-accept work; e-mail preferences are saved. | Lists per user as expected; preferences read back. |
+| OQ-050 | `test_deviation_ready_when_work_done` | When the late work behind an open deviation is completed, QA approvers are notified at once (in the app and by e-mail) that it can be closed. | Notification linking the deviation with the result; My tasks marks it ready to close; e-mail queued. |
+| OQ-051 | `test_calendar_feed` | The private calendar feed lists the user's tasks without a session; a revoked address stops working. | Valid ICS with the user's tasks; HTTP 404 after revocation. |
+| OQ-052 | `test_reschedule_with_approval` | Reschedules need the supervisor, and QA beyond the window; the requester cannot approve. | Due date changes only after the required approvals. |
+| OQ-053 | `test_delegation_and_handover` | A delegate works the tasks without gaining signing authority; handover moves open work. | Tasks visible to delegate; signature still checks roles; handover counts. |
+| OQ-054 | `test_print_controlled_copies` | Printing a record gives a numbered controlled copy with the form version; the issue log cannot be changed. | Copy number, PDF text and immutable log. |
+| OQ-055 | `test_block_designer_draft_approve_version` | A designed form is drafted, previewed with a DRAFT mark, approved with a signature, frozen and versioned. | Approved form cannot change; default follows the new version. |
+| OQ-056 | `test_word_template_merge` | A Word template is merged with record data; unknown merge fields block approval. | Merged DOCX without placeholders; approval refused with the unknown fields. |
+| OQ-057 | `test_kpis_drift_and_intervals` | Results analysis, drift series and interval recommendations are computed from the records. | Rates consistent; recommendations with reasons. |
+| OQ-058 | `test_run_hours_trigger` | Meter readings bring forward work whose run-hours are used up; readings cannot go down or be changed. | Task due by run-hours; lower reading refused; UPDATE refused. |
+| OQ-059 | `test_complanning_connection` | Planned windows go out as events; the production plan and run-hours come in; PM shows the free slot. | Events present; plan stored; slot suggested; stale readings skipped. |
+| OQ-060 | `test_system_check` | The system check reports database, migrations, row security, audit chain and stored files as OK, and reports what is not configured; only the platform owner can run it. | Core checks OK; scheduler and e-mail reported as warnings on the test server; HTTP 403 for a company administrator. |
+| OQ-061 | `test_assistant` | Ask ComMach runs read-only look-ups with the user's access, answers with links and logs the question. | Answer with links; question log cannot be deleted. |

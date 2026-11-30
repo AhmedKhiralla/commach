@@ -65,7 +65,7 @@ REQUIREMENTS = [
     ("URS-PM-02", "Maintenance", "Annual plans are reviewed and approved before work is released; plans print as PDF.",
      "11.10(f)", ["test_plan_approval_releases_work", "test_plan_pdf"]),
     ("URS-PM-03", "Maintenance", "The AI drafts checklists from equipment manuals for a person to approve.",
-     "Annex 11 §5", ["test_manual_ai_drafts_checklists", "test_manual_equipment_mismatch_is_flagged"]),
+     "Annex 11 §5", ["test_manual_ai_drafts_checklists", "test_manual_equipment_mismatch_is_flagged", "test_printed_page_numbers"]),
 
     # ---------------------------------------------------------------- tasks and notifications
     ("URS-NOT-01", "Notifications", "Reminders, escalation by level with deviations, daily e-mail summary.",
@@ -142,6 +142,7 @@ TESTS = {
     "test_plan_approval_releases_work": ("The annual plan is reviewed and approved by two different people before tasks can start.", "Work refused before approval; allowed after; same person refused twice."),
     "test_plan_pdf": ("The annual plan prints as a PDF.", "Valid PDF with the plan rows."),
     "test_manual_ai_drafts_checklists": ("The AI drafts PM checklists from a manual; a person creates the checklist from the draft.", "Draft groups, items and spare parts; checklist created."),
+    "test_printed_page_numbers": ("Checklist items cite the page number printed on the manual, read by ComMach from the page itself.", "'Page 42', 'Page 9-3 of 20' and a closing number are found; none when absent."),
     "test_manual_equipment_mismatch_is_flagged": ("A manual for another maker or model than the asset is flagged for the reviewer, whatever the AI says.", "Mismatch text names both; same equipment in other spelling not flagged."),
     "test_escalation_deviation_and_digest": ("Escalation levels 1–3 notify the right people; level 3 opens a deviation; the daily summary is e-mailed.", "Notifications, deviation and e-mails as expected."),
     "test_todo_and_notify_settings": ("My tasks shows each user's overdue, soon and to-accept work; e-mail preferences are saved.", "Lists per user as expected; preferences read back."),

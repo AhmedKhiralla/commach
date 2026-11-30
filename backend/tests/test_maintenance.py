@@ -188,11 +188,12 @@ def _manual_pdf() -> bytes:
     c = canvas.Canvas(buf)
     for page in range(3):
         y = 800
-        for line in ["FETTE P1200 OPERATING AND MAINTENANCE MANUAL", f"Chapter 6 page {page + 1}",
+        for line in ["FETTE P1200 OPERATING AND MAINTENANCE MANUAL", "Chapter 6 Maintenance",
                      "Monthly: lubricate the cam tracks with food-grade grease.",
                      "Check the hydraulic overload pressure: 80 to 120 bar.", "Yearly: replace the turret bearings."] * 3:
             c.drawString(40, y, line)
             y -= 16
+        c.drawString(500, 30, f"Page 6-{page + 3} of 20")
         c.showPage()
     c.save()
     return buf.getvalue()
@@ -206,15 +207,18 @@ def test_manual_ai_drafts_checklists(plant, fake_ai):
     assert status == 200, out
     assert out["mode"] == "text" and out["pages_read"] == 3
     prompt = str(fake_ai.requests[-1]["body"]["messages"])
-    assert "--- file page 2 ---" in prompt and "printed on the manual page" in prompt and "TPX-1" in prompt
+    assert "--- file page 2 ---" in prompt and "TPX-1" in prompt
     assert [g["title"] for g in out["groups"]] == ["Monthly maintenance", "Yearly overhaul"]   # empty group dropped
     g = out["groups"][0]
     assert [i["item_type"] for i in g["items"]] == ["check", "reading", "check"]   # unknown type -> check, blank dropped
     assert g["items"][1]["low_limit"] == 80 and g["items"][1]["high_limit"] == 120   # swapped limits fixed
-    assert g["items"][2]["page_ref"] == "7" and g["spare_parts"][0]["qty"] == 1
+    # page = the number printed on the file page the AI names; the section goes to notes; a bad file page -> none
+    assert [i["page_ref"] for i in g["items"]] == ["6-4", "6-5", None]
+    assert g["items"][0]["notes"] == "Section 6.1.2" and g["items"][1]["notes"].startswith("Section 9.9")
+    assert g["spare_parts"][0]["page_ref"] == "6-3" and g["spare_parts"][0]["qty"] == 1
     assert out["groups"][1]["interval_value"] == 12 and out["groups"][1]["hours_interval"] == 4000
     assert g["hours_interval"] is None
-    assert "NOT page numbers" in prompt
+    assert "Do not put section numbers" in prompt
     assert out["equipment_mismatch"] is False and out["warnings"] == []   # Fette P1200 manual for a Fette P1200 press
     # the user turns a group into a draft checklist, changing one item
     items = [dict(i) for i in g["items"]]
@@ -236,3 +240,11 @@ def test_manual_equipment_mismatch_is_flagged():
     assert msg and "Nilotek" in msg and "Glatt" in msg and "FBD-01" in msg
     assert equipment_mismatch(asset, {"manufacturer": "GLATT GmbH", "model": "WSG-200"}) is None   # same, other spelling
     assert equipment_mismatch(asset, {}) is None and equipment_mismatch(None, {"model": "x"}) is None
+
+
+def test_printed_page_numbers():
+    from app.ai_tasks import printed_page
+    assert printed_page("9 Preventive maintenance ... not a real document. Page 42") == "42"
+    assert printed_page("text Page 9–3 of 20 more") == "9-3"
+    assert printed_page("table 400 1500 Pa ... last line 42") == "42"
+    assert printed_page("ends with words") is None
