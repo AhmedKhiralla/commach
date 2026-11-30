@@ -7,7 +7,7 @@ import {
   Badge, Button, Empty, LoadError, LoadingRows, Notice, PageHead, SelectField, Sheet, TextField, errorText, fieldErrors, useLoad, useToast,
 } from "../components/ui";
 import { VerdictBadge, useEvery, type Verdict } from "../components/work";
-import { get, patch, post } from "../lib/api";
+import { get, patch, post, qs } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { Link } from "../lib/router";
 import type { StringKey } from "../lib/strings";
@@ -102,7 +102,9 @@ export function AnalysisPage() {
                         <td className="num">{pct(v.oot_pct)}</td>
                         <td className="num">{v.turnaround_days == null ? "—" : t("an.days", { n: v.turnaround_days })}</td>
                         <td className="num">{v.record_days == null ? "—" : t("an.days", { n: v.record_days })}</td>
-                        {kind === "calibration" && <td className="num">{v.missing_certificates ? <Badge tone="warn">{v.missing_certificates}</Badge> : 0}</td>}
+                        {kind === "calibration" && <td className="num">{v.missing_certificates
+                          ? <Link to={`/calibration${qs({ state: "completed", vendor_id: v.id, missing_cert: "1", done_from: s.since, label: v.name })}`}
+                              title={t("an.openMissing")}><Badge tone="warn">{v.missing_certificates}</Badge></Link> : 0}</td>}
                       </tr>
                     ))}
                   </tbody>

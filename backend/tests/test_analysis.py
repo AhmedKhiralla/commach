@@ -38,6 +38,11 @@ def test_kpis_drift_and_intervals(demo):
     assert status == 200 and s["completed"] > 50 and 0 < s["on_time_pct"] <= 100 and s["oot"] >= 1
     assert len(s["monthly"]) == 12 and s["vendors"] and s["by_class"]
     assert s["first_pass_pct"] + 100 * s["oot"] / s["completed"] == pytest.approx(100, abs=0.2)
+    # the missing-certificate count opens the matching list of calibrations
+    v = next(v for v in s["vendors"] if v["missing_certificates"])
+    st, lst, _ = a.get(f"/api/tasks?kind=calibration&state=completed&vendor_id={v['id']}&missing_cert=1&done_from={s['since']}")
+    assert st == 200 and lst["total"] == v["missing_certificates"]
+    assert a.get("/api/tasks?kind=calibration&done_from=nope")[0] == 422
     status, pm, _ = a.get("/api/analysis/summary?kind=pm")
     assert status == 200 and pm["completed"] > 50 and pm["man_hours"] > 0 and pm["due_by_hours"] >= 1
     _, tasks, _ = a.get("/api/tasks?kind=calibration&state=completed&q=THG-110")

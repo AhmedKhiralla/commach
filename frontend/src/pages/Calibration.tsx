@@ -1,6 +1,6 @@
 // Calibration work list: KPIs, state tabs and the tasks with their tolerance windows.
 import { useEffect, useState } from "react";
-import { LuCalendarRange, LuClipboardCheck, LuListChecks, LuShieldAlert, LuWrench } from "react-icons/lu";
+import { LuCalendarRange, LuClipboardCheck, LuFileWarning, LuListChecks, LuShieldAlert, LuWrench, LuX } from "react-icons/lu";
 import { CategoryIcon, Kpi } from "../components/cm";
 import { Badge, Button, Empty, LoadError, LoadingRows, PageHead, useLoad } from "../components/ui";
 import { DueWhen, TaskStateBadge, VerdictBadge, useDay, type TaskRow } from "../components/work";
@@ -23,7 +23,10 @@ function readParams() {
   const p = new URLSearchParams(window.location.search);
   const s = p.get("state") as State | null;
   return { state: s && (STATES as readonly string[]).includes(s) ? s : "open" as State, q: p.get("q") ?? "", site_id: p.get("site_id") ?? "",
-    page: Number(p.get("page") ?? "1") || 1 };
+    page: Number(p.get("page") ?? "1") || 1,
+    // set by links from Results analysis (vendor performance): kept until cleared
+    focus: { vendor_id: p.get("vendor_id") ?? undefined, missing_cert: p.get("missing_cert") ?? undefined, done_from: p.get("done_from") ?? undefined,
+             label: p.get("label") ?? undefined } };
 }
 
 export function CalibrationWork() { return <WorkList kind="calibration" />; }
@@ -41,11 +44,14 @@ function WorkList({ kind }: { kind: "calibration" | "pm" }) {
   const [term, setTerm] = useState(init.q);
   const [site, setSite] = useState(init.site_id);
   const [page, setPage] = useState(init.page);
+  const [focus, setFocus] = useState(init.focus);
   useEffect(() => { const h = setTimeout(() => { setTerm(q); setPage(1); }, 300); return () => clearTimeout(h); }, [q]);
-  const params = { kind, state, q: term || undefined, site_id: site || undefined, page: page > 1 ? page : undefined };
+  const params = { kind, state, q: term || undefined, site_id: site || undefined, page: page > 1 ? page : undefined,
+    vendor_id: focus.vendor_id, missing_cert: focus.missing_cert, done_from: focus.done_from };
   const list = useLoad(() => get<ListOut>(`/api/tasks${qs(params)}`), [JSON.stringify(params)]);
-  useEffect(() => { navigate(`${base}${qs({ state: state === "open" ? undefined : state, q: term, site_id: site, page: page > 1 ? page : undefined })}`, true); },
-    [state, term, site, page]);
+  useEffect(() => { navigate(`${base}${qs({ state: state === "open" ? undefined : state, q: term, site_id: site, page: page > 1 ? page : undefined,
+    vendor_id: focus.vendor_id, missing_cert: focus.missing_cert, done_from: focus.done_from, label: focus.label })}`, true); },
+    [state, term, site, page, focus]);
   const c = list.data?.counts;
   const today = list.data?.today ?? "";
   const closed = state === "completed" || state === "oot" || state === "to_review";
@@ -59,6 +65,14 @@ function WorkList({ kind }: { kind: "calibration" | "pm" }) {
         <Button icon={<LuCalendarRange />} onClick={() => navigate(`/plans/${kind}`)}>{t("pmw.planLink")}</Button>
         {!pm && <Button icon={<LuShieldAlert />} onClick={() => navigate("/calibration/impacts")}>{t("cw.impacts")}</Button>}
       </>} />
+      {(focus.vendor_id || focus.missing_cert) && (
+        <div className="cm-focus small" role="status">
+          <LuFileWarning aria-hidden />
+          <span className="grow">{focus.missing_cert ? t("cw.focus.missingCert", { vendor: focus.label ?? "" }) : t("cw.focus.vendor", { vendor: focus.label ?? "" })}
+            {focus.done_from ? ` · ${t("cw.focus.since", { date: day(focus.done_from) })}` : ""}</span>
+          <Button size="sm" variant="ghost" icon={<LuX />} onClick={() => { setFocus({ vendor_id: undefined, missing_cert: undefined, done_from: undefined, label: undefined }); setPage(1); }}>{t("cw.focus.clear")}</Button>
+        </div>
+      )}
       <div className="panel">
         <div className="cm-kpis" style={{ borderTop: 0 }}>
           <button type="button" className="kpi-btn" onClick={() => pick("overdue")}><Kpi label={t("cw.k.overdue")} value={c ? number(c.overdue) : "–"} tone={c?.overdue ? "danger" : undefined} /></button>

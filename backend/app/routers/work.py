@@ -676,6 +676,17 @@ def _task_filters(call: Call, t0: dt.date) -> tuple[str, list]:
     if q.get("asset_id"):
         where.append("t.asset_id = %s::uuid")
         params.append(q["asset_id"])
+    if q.get("vendor_id"):
+        where.append("t.vendor_id = %s::uuid")
+        params.append(q["vendor_id"])
+    if q.get("missing_cert") == "1":          # completed work whose required certificate was never attached
+        where.append("t.status = 'completed' AND t.certificate_required AND t.certificate_file_id IS NULL")
+    if q.get("done_from"):
+        try:
+            where.append("t.performed_date >= %s")
+            params.append(dt.date.fromisoformat(q["done_from"][:10]))
+        except ValueError:
+            raise ApiError(422, "invalid", "done_from must be a date.")
     soon = t0 + dt.timedelta(days=settings_of(call)["due_soon_days"])
     state = q.get("state", "open")
     if state == "open":
