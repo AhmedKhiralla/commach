@@ -50,11 +50,12 @@ function useSave(onSaved: () => void, onClose: () => void) {
 function ClassSheet({ cls, onClose, onSaved }: { cls: AssetClass | null; onClose: () => void; onSaved: () => void }) {
   const { t } = useI18n();
   const [f, setF] = useState({ code: cls?.code ?? "", name_en: cls?.name_en ?? "", name_ar: cls?.name_ar ?? "", category: cls?.category ?? "instrument" as Category,
-    calibration_default: cls?.calibration_default ?? false, pm_default: cls?.pm_default ?? false, description: cls?.description ?? "", active: cls?.active ?? true, reason: "" });
+    calibration_default: cls?.calibration_default ?? false, pm_default: cls?.pm_default ?? false, qual_role: cls?.qual_role ?? "",
+    description: cls?.description ?? "", active: cls?.active ?? true, reason: "" });
   const s = useSave(onSaved, onClose);
   const submit = () => s.run(() => {
     const body = { name_en: f.name_en, name_ar: f.name_ar || null, category: f.category, calibration_default: f.calibration_default,
-      pm_default: f.pm_default, description: f.description || null };
+      pm_default: f.pm_default, qual_role: f.qual_role || null, description: f.description || null };
     return cls ? patch(`/api/asset-classes/${cls.id}`, { ...body, active: f.active, reason: f.reason })
       : post("/api/asset-classes", { ...body, code: f.code });
   });
@@ -71,6 +72,8 @@ function ClassSheet({ cls, onClose, onSaved }: { cls: AssetClass | null; onClose
         <Switch label={t("cls.calDefault")} checked={f.calibration_default} onChange={(v) => setF({ ...f, calibration_default: v })} /></div>
       <div className="feature" style={{ padding: "6px 0" }}><div className="text"><strong>{t("cls.pmDefault")}</strong></div>
         <Switch label={t("cls.pmDefault")} checked={f.pm_default} onChange={(v) => setF({ ...f, pm_default: v })} /></div>
+      <SelectField label={t("cls.qualRole")} hint={t("cls.qualRoleHint")} value={f.qual_role} onChange={(v) => setF({ ...f, qual_role: v })}
+        options={[{ value: "", label: t("cls.qualNone") }, ...(["system", "filter", "equipment", "point"] as const).map((r) => ({ value: r, label: t(`cls.qual.${r}` as StringKey) }))]} />
       <div className="field"><label htmlFor="cls-d">{t("cls.description")}</label>
         <textarea id="cls-d" className="textarea" rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} maxLength={1000} /></div>
       {cls && <><ActiveSwitch value={f.active} onChange={(v) => setF({ ...f, active: v })} /><Reason value={f.reason} onChange={(v) => setF({ ...f, reason: v })} error={s.errs.reason} /></>}
@@ -91,13 +94,14 @@ export function Classes() {
         {list.error ? <LoadError error={list.error} onRetry={list.reload} /> : (
           <div className="table-wrap"><table className="table">
             <thead><tr><th>{t("common.code")}</th><th>{t("common.name")}</th><th>{t("cls.category")}</th><th>{t("cls.calDefault")}</th>
-              <th>{t("cls.pmDefault")}</th><th className="num">{t("cls.assets")}</th><th /></tr></thead>
-            {!list.data ? <LoadingRows rows={8} cols={7} /> : <tbody>{list.data.items.map((c) => (
+              <th>{t("cls.pmDefault")}</th><th>{t("nav.qualification")}</th><th className="num">{t("cls.assets")}</th><th /></tr></thead>
+            {!list.data ? <LoadingRows rows={8} cols={8} /> : <tbody>{list.data.items.map((c) => (
               <tr key={c.id} className={c.active ? "" : "muted"}>
                 <td className="mono-id">{c.code}</td>
                 <td className="cell-main">{nameOf(c, lang)}{!c.active && <> <Badge>{t("common.inactive")}</Badge></>}</td>
                 <td><span className="row small"><CategoryIcon category={c.category} />{t(`cat.${c.category}` as StringKey)}</span></td>
                 <td>{c.calibration_default ? "✓" : ""}</td><td>{c.pm_default ? "✓" : ""}</td>
+                <td className="small">{c.qual_role ? t(`cls.qual.${c.qual_role}` as StringKey) : ""}</td>
                 <td className="num"><Link to={`/assets?class_id=${c.id}`}>{number(c.asset_count)}</Link></td>
                 <td>{canEdit && <Button size="sm" variant="ghost" iconOnly icon={<LuPencil />} aria-label={t("common.edit")} onClick={() => setEditing(c)} />}</td>
               </tr>))}</tbody>}

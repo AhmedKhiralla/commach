@@ -2,9 +2,9 @@
 import { useEffect, useState } from "react";
 import { LuCalendarRange, LuClipboardCheck, LuDoorOpen, LuFileWarning, LuListChecks, LuShieldAlert, LuWind, LuWrench, LuX } from "react-icons/lu";
 import { CategoryIcon, Kpi } from "../components/cm";
-import { Badge, Button, Empty, LoadError, LoadingRows, PageHead, useLoad } from "../components/ui";
+import { Badge, Button, Empty, LoadError, LoadingRows, PageHead, errorText, useLoad, useToast } from "../components/ui";
 import { DueWhen, TaskStateBadge, VerdictBadge, useDay, type TaskRow } from "../components/work";
-import { get, qs } from "../lib/api";
+import { get, post, qs } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { Link, navigate } from "../lib/router";
 import { useSession } from "../lib/session";
@@ -108,7 +108,8 @@ function WorkList({ kind }: { kind: "calibration" | "pm" | "qualification" }) {
           {list.data && <span className="small muted">{number(list.data.total)}</span>}
         </div>
         {list.error ? <LoadError error={list.error} onRetry={list.reload} /> : list.data && list.data.items.length === 0 ? (
-          <Empty icon={ql ? <LuWind /> : pm ? <LuWrench /> : <LuClipboardCheck />} title={ql ? t("qlw.empty") : pm ? t("pmw.empty") : t("cw.empty")} body={ql ? t("qlw.emptyBody") : pm ? t("pmw.emptyBody") : t("cw.emptyBody")} />
+          <Empty icon={ql ? <LuWind /> : pm ? <LuWrench /> : <LuClipboardCheck />} title={ql ? t("qlw.empty") : pm ? t("pmw.empty") : t("cw.empty")} body={ql ? t("qlw.emptyBody") : pm ? t("pmw.emptyBody") : t("cw.emptyBody")}
+            action={ql && me?.user.is_tenant_admin && state === "open" && !term ? <QualDemoButton onDone={() => list.reload()} /> : undefined} />
         ) : (
           <div className="table-wrap">
             <table className="table cm-tasks">
@@ -165,5 +166,20 @@ function WorkList({ kind }: { kind: "calibration" | "pm" | "qualification" }) {
         )}
       </div>
     </>
+  );
+}
+
+function QualDemoButton({ onDone }: { onDone: () => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button busy={busy} icon={<LuWind />} onClick={async () => {
+      setBusy(true);
+      try {
+        const r = await post<{ site_code: string; qual_schedules: number }>("/api/sample-data/qualification", {});
+        toast(t("qlw.demoDone", { site: r.site_code, n: r.qual_schedules })); onDone();
+      } catch (e) { toast(errorText(e, t)); } finally { setBusy(false); }
+    }}>{t("qlw.demo")}</Button>
   );
 }

@@ -210,7 +210,7 @@ def _w() -> dict:
 
 def _empty() -> dict:
     return {"total": 0, "calibration": 0, "pm": 0, "critical": 0, "unavailable": 0, "draft": 0, "categories": {},
-            "work": {"calibration": _w(), "pm": _w()}}
+            "work": {"calibration": _w(), "pm": _w(), "qualification": _w()}}
 
 
 def _add(c: dict, other: dict) -> None:
@@ -218,7 +218,7 @@ def _add(c: dict, other: dict) -> None:
         c[k] += other[k]
     for k, v in other["categories"].items():
         c["categories"][k] = c["categories"].get(k, 0) + v
-    for kind in ("calibration", "pm"):
+    for kind in ("calibration", "pm", "qualification"):
         a, b = c["work"][kind], other["work"][kind]
         for k in ("open", "overdue", "due_soon"):
             a[k] += b[k]

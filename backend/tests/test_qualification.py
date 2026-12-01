@@ -32,6 +32,9 @@ def test_rules():
     assert ev["status"] == "fail" and ev["rows"][7]["params"]["p05"]["status"] == "fail" and ev["rows"][7]["params"]["p50"]["status"] == "info"
     # design-based and relative criteria
     assert qual.evaluate_row(t["RM-ACH"], room_b, {"vals": {"ach": 19}})["status"] == "fail"
+    room_d = {"role": "room", "grade": "D", "room": {"dp_min": 5, "dp_max": 25, "design_dp_pa": 10}}
+    assert qual.evaluate_row(t["RM-DP"], room_d, {"vals": {"dp": 7}})["status"] == "pass"     # below design, inside the accepted range
+    assert qual.evaluate_row(t["RM-DP"], room_d, {"vals": {"dp": 26}})["status"] == "fail"
     assert qual.evaluate_row(t["AHU-VOL"], {"role": "system"}, {"vals": {"measured": 9100, "design": 10000}})["status"] == "pass"
     assert qual.evaluate_row(t["AHU-VOL"], {"role": "system"}, {"vals": {"measured": 8900, "design": 10000}})["status"] == "fail"
     # a smoke study needs its video
@@ -48,7 +51,7 @@ def plant(server, platform):
                                                               "admin": {"email": "admin@qual.test", "full_name": "Qamar Admin"}})
     assert status == 200, body
     admin = sign_in_first_time(server, "admin@qual.test", body["temporary_password"], PW)
-    status, out, _ = admin.post("/api/sample-data", {"give_me_roles": True})
+    status, out, _ = admin.post("/api/sample-data", {"give_me_roles": True, "qualification": False})
     assert status == 200, out
     site = out["site_id"]
     st, u, _ = admin.post("/api/users", {"email": "qa@qual.test", "full_name": "QA Approver",
@@ -92,13 +95,13 @@ def test_requalification_flow(plant):
     _, locs, _ = admin.get(f"/api/sites/{site}/locations")
     loc = {l["code"]: l for l in locs["items"]}
     status, room, _ = admin.put(f"/api/locations/{loc['R-101']['id']}/room", {
-        "grade": "B", "area_m2": 30, "design_ach": 20, "design_dp_pa": 15, "dp_reference": "Corridor", "temp_low": 18, "temp_high": 25,
+        "grade": "B", "area_m2": 30, "design_ach": 20, "design_dp_pa": 15, "dp_min": 10, "dp_max": 30, "dp_reference": "Corridor", "temp_low": 18, "temp_high": 25,
         "rh_low": 30, "rh_high": 60, "served_by": ahu["id"]})
     assert status == 200, room
     assert room["iso_locations"] == 8 and room["max_interval_months"] == 6 and room["served"]["code"] == "AHU-01"
-    admin.put(f"/api/locations/{loc['R-102']['id']}/room", {"grade": "A", "area_m2": 3, "unidirectional": True, "design_dp_pa": 10,
+    admin.put(f"/api/locations/{loc['R-102']['id']}/room", {"grade": "A", "area_m2": 3, "unidirectional": True, "design_dp_pa": 10, "dp_min": 5, "dp_max": 25,
                                                             "temp_low": 18, "temp_high": 25, "rh_low": 30, "rh_high": 60, "served_by": ahu["id"]})
-    admin.put(f"/api/locations/{loc['R-103']['id']}/room", {"grade": "D", "area_m2": 40, "design_ach": 10, "design_dp_pa": 10,
+    admin.put(f"/api/locations/{loc['R-103']['id']}/room", {"grade": "D", "area_m2": 40, "design_ach": 10, "design_dp_pa": 10, "dp_min": 5, "dp_max": 25,
                                                             "temp_low": 18, "temp_high": 25, "rh_low": 30, "rh_high": 60, "served_by": ahu["id"]})
     _, rooms, _ = admin.get("/api/rooms")
     assert next(r for r in rooms["items"] if r["code"] == "R-101")["served_code"] == "AHU-01"
@@ -179,3 +182,49 @@ def test_requalification_flow(plant):
     assert done["signature"]["meaning"] == "qualification_completed"
     # the results are frozen
     assert admin.put(f"/api/tasks/{tid}/qual-results", {"blocks": []})[0] == 409
+
+
+def test_demo_and_add_on(plant, server, platform):
+    admin = plant["admin"]
+    # a demo plant loaded before qualification existed gets it added once
+    status, out, _ = admin.post("/api/sample-data/qualification", {})
+    assert status == 409 and out["error"]["code"] == "exists"           # this site has requalification from the flow test
+    status, body, _ = platform.post("/api/platform/tenants", {"code": "QDEMO", "name": "Qual Demo",
+                                                              "admin": {"email": "admin@qdemo.test", "full_name": "Demo Admin"}})
+    demo = sign_in_first_time(server, "admin@qdemo.test", body["temporary_password"], PW)
+    assert demo.post("/api/sample-data/qualification", {})[0] == 404       # no demo plant yet
+    status, out, _ = demo.post("/api/sample-data", {"give_me_roles": True, "qualification": False})
+    assert status == 200 and "qual_schedules" not in out
+    status, out, _ = demo.post("/api/sample-data/qualification", {})
+    assert status == 200, out
+    assert out["qual_protocols"] == 6 and out["qual_schedules"] == 9 and out["qual_assets"] >= 20
+    assert demo.post("/api/sample-data/qualification", {})[0] == 409
+    # what the demo shows
+    status, lst, _ = demo.get("/api/templates?kind=qualification")
+    assert {x["code"] for x in lst["items"] if x["status"] == "approved"} >= {"QP-HVAC", "QP-LAF", "QP-AIR", "QP-N2", "QP-PS", "QP-MAP"}
+    _, rooms, _ = demo.get("/api/rooms")
+    r205 = next(r for r in rooms["items"] if r["code"] == "R-205")
+    assert r205["grade"] == "C" and r205["served_code"] == "AHU-04" and r205["filters"] == 3 and r205["dp_min"] == 10
+    status, tl, _ = demo.get("/api/tasks?kind=qualification&state=in_progress")
+    ahu = next(t for t in tl["items"] if t["asset_code"] == "AHU-01")
+    _, t, _ = demo.get(f"/api/tasks/{ahu['id']}")
+    assert t["released"] and t["qual"]["counts"]["missing"] == 0 and t["qual"]["verdict_preview"] == "fail"
+    assert t["previous"] and t["previous"][0]["verdict"] == "pass"
+    fails = [b for b in t["qual"]["blocks"] if b["status"] == "fail"]
+    assert len(fails) == 1 and fails[0]["subject"].startswith("r:")
+    # the other systems: LAF unit (equipment + its filters), compressed air (points of use), cold room mapping
+    _, tl, _ = demo.get("/api/tasks?kind=qualification&state=open")
+    codes = {x["asset_code"] for x in tl["items"]} | {x["asset_code"] for x in demo.get("/api/tasks?kind=qualification&state=overdue")[1]["items"]}
+    assert {"LAF-01", "CA-01", "CR-01", "N2-01"} <= codes
+    laf = next(x for x in tl["items"] if x["asset_code"] == "LAF-01")
+    _, lt, _ = demo.get(f"/api/tasks/{laf['id']}")
+    assert {s["role"] for s in lt["qual"]["subjects"]} == {"equipment", "filter"}
+    cr = next(x for x in tl["items"] if x["asset_code"] == "CR-01")
+    _, ct, _ = demo.get(f"/api/tasks/{cr['id']}")
+    mt = next(b for b in ct["qual"]["blocks"] if b["limits"].get("tmin"))
+    assert mt["limits"]["tmin"] == {"low": 2.0, "high": 8.0}
+    # the class roles can be set on the asset-classes page
+    _, cl, _ = demo.get("/api/asset-classes")
+    util = next(c for c in cl["items"] if c["code"] == "UTILITY")
+    status, c2, _ = demo.patch(f"/api/asset-classes/{util['id']}", {"qual_role": "system", "reason": "Utilities are qualified systems"})
+    assert status == 200 and c2["qual_role"] == "system"

@@ -96,7 +96,7 @@ export function useCriteriaText() {
     switch (c.mode) {
       case "fixed": return rng(c.low, c.high);
       case "grade": return Object.entries(c.by_grade ?? {}).map(([g, v]) => `${g}: ${v.low == null && v.high == null ? "—" : rng(v.low, v.high)}`).join(" · ");
-      case "room": return `${t("qp.c.room")}: ${[c.low_field && t(`qp.field.${c.low_field.startsWith("temp") ? "temp" : c.low_field.startsWith("rh") ? "rh" : c.low_field}` as StringKey)].filter(Boolean).join("")}`;
+      case "room": return `${t("qp.c.room")}: ${c.low_field ? t(`qp.field.${c.low_field.startsWith("temp") ? "temp" : c.low_field.startsWith("rh") ? "rh" : c.low_field === "dp_min" ? "dp" : c.low_field}` as StringKey) : ""}`;
       case "asset_range": return t("qp.c.asset");
       case "pct_of": return c.minus === c.plus ? t("qp.c.pctSym", { pct: c.plus ?? 0, ref: x.parameters.find((q) => q.key === c.ref)?.name ?? c.ref ?? "" }) : t("qp.c.pct", { minus: c.minus ?? 0, plus: c.plus ?? 0, ref: x.parameters.find((q) => q.key === c.ref)?.name ?? c.ref ?? "" });
       default: return t("qg.noLimit");
@@ -276,8 +276,9 @@ function TestEditor({ test, onClose, onDone }: { test: QTest | null; onClose: ()
                     value={q.criteria.by_grade?.[g]?.high ?? ""} onChange={(e) => setC(i, { by_grade: { ...q.criteria.by_grade, [g]: { ...q.criteria.by_grade?.[g], high: num(e.target.value) } } })} />
                 </div>))}</div>}
               {q.criteria.mode === "room" && <SelectField label={t("qp.p.mode")} value={q.criteria.low_field ?? ""}
-                onChange={(v) => setC(i, v === "temp_low" ? { low_field: "temp_low", high_field: "temp_high" } : v === "rh_low" ? { low_field: "rh_low", high_field: "rh_high" } : { low_field: v, high_field: undefined })}
-                options={[{ value: "design_ach", label: t("qp.field.design_ach") }, { value: "design_dp_pa", label: t("qp.field.design_dp_pa") },
+                onChange={(v) => setC(i, v === "temp_low" ? { low_field: "temp_low", high_field: "temp_high" } : v === "rh_low" ? { low_field: "rh_low", high_field: "rh_high" }
+                  : v === "dp_min" ? { low_field: "dp_min", high_field: "dp_max" } : { low_field: v, high_field: undefined })}
+                options={[{ value: "design_ach", label: t("qp.field.design_ach") }, { value: "dp_min", label: t("qp.field.dp") }, { value: "design_dp_pa", label: t("qp.field.design_dp_pa") },
                   { value: "temp_low", label: t("qp.field.temp") }, { value: "rh_low", label: t("qp.field.rh") }]} />}
               {q.criteria.mode === "pct_of" && <div className="grid-4">
                 <SelectField label={t("qp.ref")} value={q.criteria.ref ?? ""} onChange={(v) => setC(i, { ref: v })}
@@ -295,7 +296,7 @@ function TestEditor({ test, onClose, onDone }: { test: QTest | null; onClose: ()
 
 // ================================================================== rooms
 interface RoomRow { id: string; code: string; name_en: string; name_ar: string | null; grade: string | null; site_id: string; site_code: string;
-  area_m2: number | null; unidirectional: boolean | null; design_ach: number | null; design_dp_pa: number | null; temp_low: number | null; temp_high: number | null;
+  area_m2: number | null; unidirectional: boolean | null; design_ach: number | null; design_dp_pa: number | null; dp_min: number | null; dp_max: number | null; temp_low: number | null; temp_high: number | null;
   rh_low: number | null; rh_high: number | null; served_by: string | null; served_code: string | null; filters: number; iso_locations: number | null }
 
 export function Rooms() {
@@ -323,7 +324,7 @@ export function Rooms() {
                   <td className="mono-id small">{r.served_code ?? <span className="subtle">—</span>}</td>
                   <td className="num small">{f(r.area_m2, " m²") || "—"}</td>
                   <td className="num small">{r.iso_locations ?? "—"}</td>
-                  <td className="small">{[r.design_ach != null ? `${f(r.design_ach)} ACH` : null, r.design_dp_pa != null ? `${f(r.design_dp_pa)} Pa` : null,
+                  <td className="small">{[r.design_ach != null ? `${f(r.design_ach)} ACH` : null, r.design_dp_pa != null ? `${f(r.design_dp_pa)} Pa${r.dp_min != null || r.dp_max != null ? ` (${f(r.dp_min)}–${f(r.dp_max)})` : ""}` : null,
                     r.temp_low != null || r.temp_high != null ? `${f(r.temp_low)}–${f(r.temp_high)} °C` : null,
                     r.rh_low != null || r.rh_high != null ? `${f(r.rh_low)}–${f(r.rh_high)} %RH` : null].filter(Boolean).join(" · ") || "—"}</td>
                   <td className="num small">{r.filters || "—"}</td>
@@ -351,7 +352,7 @@ function RoomEditor({ room, systems, onClose, onSaved }: { room: RoomRow; system
     const s = full.data.spec;
     const str = (k: string) => (s[k] == null ? "" : String(s[k]));
     setV({ grade: full.data.location.cleanroom_grade ?? "none", area_m2: str("area_m2"), volume_m3: str("volume_m3"), unidirectional: !!s.unidirectional,
-      design_ach: str("design_ach"), design_dp_pa: str("design_dp_pa"), dp_reference: str("dp_reference"), temp_low: str("temp_low"), temp_high: str("temp_high"),
+      design_ach: str("design_ach"), design_dp_pa: str("design_dp_pa"), dp_min: str("dp_min"), dp_max: str("dp_max"), dp_reference: str("dp_reference"), temp_low: str("temp_low"), temp_high: str("temp_high"),
       rh_low: str("rh_low"), rh_high: str("rh_high"), served_by: str("served_by"), iso_class_rest: str("iso_class_rest"), iso_class_op: str("iso_class_op"), reason: "" });
   }, [full.data]);
   if (!v) return null;
@@ -362,7 +363,7 @@ function RoomEditor({ room, systems, onClose, onSaved }: { room: RoomRow; system
     setBusy(true); setErr(null);
     try {
       await put(`/api/locations/${room.id}/room`, { grade: v.grade, area_m2: n("area_m2"), volume_m3: n("volume_m3"), unidirectional: v.unidirectional,
-        design_ach: n("design_ach"), design_dp_pa: n("design_dp_pa"), dp_reference: String(v.dp_reference).trim() || null, temp_low: n("temp_low"),
+        design_ach: n("design_ach"), design_dp_pa: n("design_dp_pa"), dp_min: n("dp_min"), dp_max: n("dp_max"), dp_reference: String(v.dp_reference).trim() || null, temp_low: n("temp_low"),
         temp_high: n("temp_high"), rh_low: n("rh_low"), rh_high: n("rh_high"), served_by: v.served_by || null, iso_class_rest: n("iso_class_rest"),
         iso_class_op: n("iso_class_op"), reason: String(v.reason).trim() || null });
       toast(t("rm.saved")); onSaved();
@@ -381,6 +382,7 @@ function RoomEditor({ room, systems, onClose, onSaved }: { room: RoomRow; system
           options={[{ value: "", label: "—" }, ...systems.map((s) => ({ value: s.id, label: `${s.code} · ${s.name_en}` }))]} />
         {tf("area_m2", "rm.f.area")}{tf("volume_m3", "rm.f.volume")}
         {tf("design_ach", "rm.f.ach")}{tf("design_dp_pa", "rm.f.dp")}
+        {tf("dp_min", "rm.f.dpMin")}{tf("dp_max", "rm.f.dpMax")}
         <TextField label={t("rm.f.dpRef")} value={String(v.dp_reference)} onChange={(x) => setV({ ...v, dp_reference: x })} maxLength={100} />
         <span />
         {tf("temp_low", "rm.f.tLow")}{tf("temp_high", "rm.f.tHigh")}{tf("rh_low", "rm.f.rhLow")}{tf("rh_high", "rm.f.rhHigh")}

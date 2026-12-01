@@ -247,6 +247,7 @@ def _finish(response: Response, call: Call) -> Response:
 def _db_error(err: psycopg.Error) -> ApiError:
     state = getattr(err, "sqlstate", None)
     if state == "23505":
+        log.warning("Unique violation: %s", getattr(getattr(err, "diag", None), "constraint_name", None) or err)
         return ApiError(409, "duplicate", "A record with the same code or email already exists.")
     if state == "23514":
         return ApiError(422, "invalid", "A value is not in the allowed format.")

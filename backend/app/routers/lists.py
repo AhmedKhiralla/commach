@@ -89,6 +89,7 @@ class ClassIn(BaseModel):
     category: Category
     calibration_default: bool = False
     pm_default: bool = False
+    qual_role: Literal["system", "room", "filter", "equipment", "point"] | None = None
     description: str | None = Field(default=None, max_length=1000)
     _c = field_validator("code")(lambda v: code(v, upper=True, max_len=20))
 
@@ -99,12 +100,13 @@ class ClassPatch(BaseModel):
     category: Category | None = None
     calibration_default: bool | None = None
     pm_default: bool | None = None
+    qual_role: Literal["system", "room", "filter", "equipment", "point"] | None = None
     description: str | None = Field(default=None, max_length=1000)
     active: bool | None = None
     reason: str | None = Field(default=None, max_length=500)
 
 
-CLASS_SQL = ("SELECT c.id, c.code, c.name_en, c.name_ar, c.category, c.calibration_default, c.pm_default,"
+CLASS_SQL = ("SELECT c.id, c.code, c.name_en, c.name_ar, c.category, c.calibration_default, c.pm_default, c.qual_role,"
              " c.description, c.active, (SELECT count(*) FROM assets a WHERE a.class_id = c.id) AS asset_count"
              " FROM asset_classes c")
 
@@ -121,10 +123,10 @@ def create_class(call: Call):
     if call.tx.val("SELECT 1 FROM asset_classes WHERE code = %s", b.code):
         raise bad("code", "This code is already used.")
     row = call.tx.one(
-        "INSERT INTO asset_classes (tenant_id, code, name_en, name_ar, category, calibration_default, pm_default, description)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        "INSERT INTO asset_classes (tenant_id, code, name_en, name_ar, category, calibration_default, pm_default, description,"
+        " qual_role) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         call.tenant_id, b.code, b.name_en.strip(), clean(b.name_ar), b.category, b.calibration_default, b.pm_default,
-        clean(b.description))
+        clean(b.description), b.qual_role)
     return call.tx.one(CLASS_SQL + " WHERE c.id = %s", row["id"])
 
 
@@ -134,7 +136,7 @@ def update_class(call: Call):
     cid = call.path["class_id"]
     if not call.tx.val("SELECT 1 FROM asset_classes WHERE id = %s::uuid", cid):
         raise not_found("Asset class")
-    _patch(call, "asset_classes", cid, call.body, nullable=("name_ar", "description"))
+    _patch(call, "asset_classes", cid, call.body, nullable=("name_ar", "description", "qual_role"))
     return call.tx.one(CLASS_SQL + " WHERE c.id = %s::uuid", cid)
 
 

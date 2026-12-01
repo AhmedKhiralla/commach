@@ -23,7 +23,7 @@ def _can_edit(call: Call) -> bool:
 
 # ================================================================== room data
 ROOM_FIELDS = ("iso_class_rest", "iso_class_op", "area_m2", "volume_m3", "unidirectional", "design_ach", "design_dp_pa",
-               "dp_reference", "temp_low", "temp_high", "rh_low", "rh_high", "served_by", "notes")
+               "dp_min", "dp_max", "dp_reference", "temp_low", "temp_high", "rh_low", "rh_high", "served_by", "notes")
 
 
 def _room(call: Call, lid: str) -> dict:
@@ -39,7 +39,7 @@ def room_detail(call: Call, lid: str) -> dict:
     spec = call.tx.one("SELECT * FROM room_specs WHERE location_id = %s", loc["id"]) or {}
     served = call.tx.one("SELECT id, code, name_en FROM assets WHERE id = %s", spec.get("served_by")) if spec.get("served_by") else None
     filters = call.tx.q("SELECT a.id, a.code, a.name_en FROM assets a JOIN asset_classes c ON c.id = a.class_id"
-                        " WHERE a.location_id = %s AND c.qual_role = 'filter' AND a.status NOT IN ('retired', 'disposed', 'transferred')"
+                        " WHERE a.location_id = %s AND a.parent_id IS NULL AND c.qual_role = 'filter' AND a.status NOT IN ('retired', 'disposed', 'transferred')"
                         " ORDER BY a.code", loc["id"])
     iso = qual.iso_locations(spec.get("area_m2"))
     return {"location": loc, "spec": {k: spec.get(k) for k in ROOM_FIELDS}, "served": served, "filters": filters,
@@ -60,6 +60,8 @@ class RoomIn(BaseModel):
     unidirectional: bool = False
     design_ach: float | None = Field(default=None, gt=0, le=1000)
     design_dp_pa: float | None = Field(default=None, ge=-500, le=500)
+    dp_min: float | None = Field(default=None, ge=-500, le=500)
+    dp_max: float | None = Field(default=None, ge=-500, le=500)
     dp_reference: str | None = Field(default=None, max_length=100)
     temp_low: float | None = Field(default=None, ge=-80, le=200)
     temp_high: float | None = Field(default=None, ge=-80, le=200)
@@ -80,6 +82,8 @@ def put_room(call: Call):
     b: RoomIn = call.body
     if b.temp_low is not None and b.temp_high is not None and b.temp_low > b.temp_high:
         raise bad("temp_high", "The upper temperature must not be below the lower one.")
+    if b.dp_min is not None and b.dp_max is not None and b.dp_min > b.dp_max:
+        raise bad("dp_max", "The upper pressure difference must not be below the lower one.")
     if b.rh_low is not None and b.rh_high is not None and b.rh_low > b.rh_high:
         raise bad("rh_high", "The upper humidity must not be below the lower one.")
     if b.served_by:
@@ -107,9 +111,9 @@ def list_rooms(call: Call):
     sites = visible_site_ids(call)
     rows = call.tx.q(
         "SELECT l.id, l.code, l.name_en, l.name_ar, l.cleanroom_grade AS grade, l.site_id, s.code AS site_code, rs.area_m2,"
-        " rs.unidirectional, rs.design_ach, rs.design_dp_pa, rs.temp_low, rs.temp_high, rs.rh_low, rs.rh_high, rs.served_by,"
+        " rs.unidirectional, rs.design_ach, rs.design_dp_pa, rs.dp_min, rs.dp_max, rs.temp_low, rs.temp_high, rs.rh_low, rs.rh_high, rs.served_by,"
         " a.code AS served_code, (SELECT count(*) FROM assets f JOIN asset_classes c ON c.id = f.class_id"
-        "  WHERE f.location_id = l.id AND c.qual_role = 'filter' AND f.status NOT IN ('retired', 'disposed', 'transferred')) AS filters"
+        "  WHERE f.location_id = l.id AND f.parent_id IS NULL AND c.qual_role = 'filter' AND f.status NOT IN ('retired', 'disposed', 'transferred')) AS filters"
         " FROM locations l JOIN sites s ON s.id = l.site_id LEFT JOIN room_specs rs ON rs.location_id = l.id"
         " LEFT JOIN assets a ON a.id = rs.served_by WHERE l.kind = 'room' AND l.active"
         + (" AND l.site_id = ANY(%s::uuid[])" if sites is not None else "") + " ORDER BY s.code, l.code",
@@ -137,8 +141,8 @@ class Criteria(BaseModel):
     low: float | None = None
     high: float | None = None
     by_grade: dict[Literal["A", "B", "C", "D", "CNC", "none"], dict[Literal["low", "high"], float | None]] | None = None
-    low_field: Literal["design_ach", "design_dp_pa", "temp_low", "rh_low"] | None = None
-    high_field: Literal["temp_high", "rh_high"] | None = None
+    low_field: Literal["design_ach", "design_dp_pa", "dp_min", "temp_low", "rh_low"] | None = None
+    high_field: Literal["dp_max", "temp_high", "rh_high"] | None = None
     ref: str | None = Field(default=None, max_length=20)
     minus: float | None = Field(default=None, ge=0, le=100)
     plus: float | None = Field(default=None, ge=0, le=100)
@@ -308,7 +312,7 @@ def subjects(call: Call, asset_id: str) -> list[dict]:
         out.append({"key": f"r:{r['id']}", "asset_id": None, "room_id": str(r["id"]), "role": "room", "code": r["code"],
                     "name_en": r["name_en"], "name_ar": r["name_ar"], "grade": g, "room": spec, "asset": None})
         for f in call.tx.q("SELECT a.id, a.code, a.name_en, a.name_ar FROM assets a JOIN asset_classes c ON c.id = a.class_id"
-                           f" WHERE a.location_id = %s AND c.qual_role = 'filter' AND a.status NOT IN {closed} ORDER BY a.code", r["id"]):
+                           f" WHERE a.location_id = %s AND a.parent_id IS NULL AND c.qual_role = 'filter' AND a.status NOT IN {closed} ORDER BY a.code", r["id"]):
             if str(f["id"]) not in seen:
                 out.append(asset_subj(f, "filter", g, spec))
     return out

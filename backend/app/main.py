@@ -57,6 +57,7 @@ API_ROUTES = [
     Route("/api/settings/ai", company.update_ai, methods=["PUT"]),
     Route("/api/settings/ai/test", company.test_ai, methods=["POST"]),
     Route("/api/sample-data", sample.load_sample, methods=["POST"]),
+    Route("/api/sample-data/qualification", sample.load_qualification_demo, methods=["POST"]),
     # Hierarchy: groups, locations, lines
     Route("/api/tree", hierarchy.tree, methods=["GET"]),
     Route("/api/site-groups", hierarchy.list_groups, methods=["GET"]),

@@ -10,7 +10,7 @@ A test applies to the subjects of its level; a room test can be limited to some 
 Criteria of a parameter (all limits inclusive):
   {"mode": "fixed", "low": x, "high": y}
   {"mode": "grade", "by_grade": {"A": {"high": 3520}, ...}}        grade of the room (filters: their room; equipment: A)
-  {"mode": "room", "low_field": "design_ach"} / {"low_field": "temp_low", "high_field": "temp_high"}
+  {"mode": "room", "low_field": "design_ach"} / {"low_field": "dp_min", "high_field": "dp_max"} / temp / rh ranges
   {"mode": "asset_range"}                                          the asset's own range_min .. range_max
   {"mode": "pct_of", "ref": "design", "minus": 10, "plus": 10}     within ±% of another value of the same row
 A limit that resolves to nothing makes the value informative only.
@@ -212,8 +212,10 @@ LIBRARY = [
          _t("RM-VEL", "Unidirectional airflow velocity", "room", [_p("v", "Velocity", "m/s", mode="fixed", low=0.36, high=0.54)],
             grades=["A"], uni=True, loc="free", ref="EU GMP Annex 1 §4.27; ISO 14644-3 B.4",
             notes="Measured at working height; 0.36–0.54 m/s unless justified in the CCS."),
-         _t("RM-DP", "Pressure difference to the adjacent room", "room", [_p("dp", "Pressure difference", "Pa", mode="room", low_field="design_dp_pa")],
-            grades=["A", "B", "C", "D", "CNC"], ref="EU GMP Annex 1 §4.29; ISO 14644-3 B.5"),
+         _t("RM-DP", "Pressure difference to the adjacent room", "room",
+            [_p("dp", "Pressure difference", "Pa", mode="room", low_field="dp_min", high_field="dp_max")],
+            grades=["A", "B", "C", "D", "CNC"], loc="free", ref="EU GMP Annex 1 §4.29; ISO 14644-3 B.5",
+            notes="One row per adjacent room (name the lower-pressure room as the location); within the room's accepted range."),
          _t("RM-PC-R", "Particle classification – at rest", "room", PC_PARAMS("at_rest"), state="at_rest",
             grades=["A", "B", "C", "D"], loc="iso14644", ev="optional", ref="ISO 14644-1:2015; EU GMP Annex 1 Table 1",
             notes="Average of each location against the grade limit; locations per ISO 14644-1 Table A.1."),

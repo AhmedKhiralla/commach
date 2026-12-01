@@ -238,6 +238,7 @@ STATUS = {
 class SampleIn(BaseModel):
     site_id: str | None = None
     give_me_roles: bool = False
+    qualification: bool = True
 
 
 @endpoint(auth="tenant_admin", body=SampleIn)
@@ -330,6 +331,8 @@ def load_sample(call: Call):
     cal_counts["forms"] = load_forms(call)
     cal_counts.update(load_phase6(call, sid, ids, today))
     cal_counts["risk_assessments"] = load_risk(call, sid, ids, today)
+    if b.qualification:
+        cal_counts.update(load_qualification(call, sid, today))
     tx.x("SELECT set_config('app.status_change', '', true)")
     if b.give_me_roles:
         for role in ("qa_approver", "engineering_manager", "qa_calibration_officer", "engineering_supervisor"):
@@ -994,3 +997,267 @@ def load_risk(call: Call, sid: str, ids: dict[str, str], today: dt.date) -> int:
              approved_at, None if draft else "Demo QA approver", "Demo engineer")
         n += 1
     return n
+
+
+# ================================================================== qualification (utilities and cleanrooms)
+# Room data: (room, AHU, grade, area m², design ACH, design ΔP, accepted ΔP min, max, reference room, filters)
+ROOM_DATA = [
+    ("R-101", "AHU-01", "D", 18, 20, 10, 5, 25, "Corridor B1-GC", 2), ("R-102", "AHU-01", "D", 42, 20, 10, 5, 25, "Corridor B1-GC", 2),
+    ("R-103", "AHU-01", "D", 30, 20, 10, 5, 25, "Corridor B1-GC", 2), ("R-104", "AHU-01", "D", 30, 20, 10, 5, 25, "Corridor B1-GC", 2),
+    ("R-107", "AHU-01", "D", 16, 15, 10, 5, 25, "Corridor B1-GC", 1),
+    ("R-105", "AHU-02", "D", 36, 20, 10, 5, 25, "Corridor B1-CT", 2), ("R-106", "AHU-02", "D", 28, 20, 10, 5, 25, "Corridor B1-CT", 2),
+    ("R-110", "AHU-02", "D", 45, 15, 10, 5, 25, "Packaging hall R-112", 1), ("R-111", "AHU-02", "D", 45, 15, 10, 5, 25, "Packaging hall R-112", 1),
+    ("R-112", "AHU-02", "CNC", 160, 10, 5, 2, 15, "Outer corridor", 0),
+    ("R-201", "AHU-03", "CNC", 40, 10, 5, 2, 15, "Lab corridor", 0), ("R-202", "AHU-03", "CNC", 48, 12, 5, 2, 15, "Lab corridor", 0),
+    ("R-203", "AHU-03", "CNC", 20, 10, 5, 2, 15, "Lab corridor", 0), ("R-204", "AHU-03", "CNC", 24, 10, 5, 2, 15, "Lab corridor", 0),
+    ("R-206", "AHU-03", "CNC", 12, 10, 5, 2, 15, "Lab corridor", 0),
+    ("R-205", "AHU-04", "C", 24, 25, 15, 10, 30, "Micro airlock", 3),
+]
+# New qualification assets: (code, class, name_en, name_ar, room, parent, criticality)
+QUAL_ASSETS = [
+    ("LAF-02", "LAF", "Biosafety cabinet (microbiology)", "كابينة السلامة البيولوجية (الميكروبيولوجي)", "R-205", None, "critical"),
+    ("LAF-01-HF1", "HEPA", "Dispensing booth HEPA filter 1", "فلتر HEPA كابينة الوزن 1", "R-101", "LAF-01", "critical"),
+    ("LAF-01-HF2", "HEPA", "Dispensing booth HEPA filter 2", "فلتر HEPA كابينة الوزن 2", "R-101", "LAF-01", "critical"),
+    ("LAF-02-HF1", "HEPA", "Biosafety cabinet downflow HEPA", "فلتر HEPA كابينة السلامة البيولوجية", "R-205", "LAF-02", "critical"),
+    ("CA-01-P1", "POU", "Compressed air – fluid bed dryer (R-102)", "هواء مضغوط – المجفف (R-102)", "R-102", "CA-01", "critical"),
+    ("CA-01-P2", "POU", "Compressed air – coating spray guns (R-105)", "هواء مضغوط – مسدسات الرش (R-105)", "R-105", "CA-01", "critical"),
+    ("CA-01-P3", "POU", "Compressed air – blister forming (R-110)", "هواء مضغوط – تشكيل البليستر (R-110)", "R-110", "CA-01", "major"),
+    ("N2-01", "N2GEN", "Nitrogen generator (PSA)", "مولد النيتروجين", "R-303", None, "major"),
+    ("N2-01-P1", "POU", "Nitrogen – blister purge (R-111)", "نيتروجين – تفريغ البليستر (R-111)", "R-111", "N2-01", "major"),
+    ("N2-01-P2", "POU", "Nitrogen – QC lab (R-202)", "نيتروجين – معمل الكيمياء (R-202)", "R-202", "N2-01", "minor"),
+]
+# Requalification schedules: (asset, protocol, months, months since last done, fill the open task)
+QUAL_SCHEDULES = [("AHU-01", "QP-HVAC", 12, 11, True), ("AHU-02", "QP-HVAC", 12, 12, False), ("AHU-03", "QP-HVAC", 12, 7, False),
+                  ("AHU-04", "QP-HVAC", 12, 10, False), ("LAF-01", "QP-LAF", 6, 5, False), ("LAF-02", "QP-LAF", 6, 4, False),
+                  ("CA-01", "QP-AIR", 12, 9, False), ("N2-01", "QP-N2", 12, 6, False), ("CR-01", "QP-MAP", 12, 11, False)]
+QUAL_VENDOR = ("CAS", "CleanAir Validation Services (demo)", "service_provider", None, None, None,
+               "HVAC and cleanroom requalification, compressed air and gas testing, temperature mapping",
+               [("Sara Nabil (demo)", "Validation engineer", "+20 100 000 0004", "sara@cas.example", True)])
+
+
+def _qual_value(test: dict, p: dict, lo, hi, seed: str):
+    """A passing, realistic-looking value for a demo result."""
+    h = _h(seed)
+    if p["key"] == "design":
+        return 12000.0
+    if p["key"] in ("p05", "p50", "p01", "p10") and hi:
+        return float(int(hi * (0.01 + h * 0.07)))
+    if lo is not None and hi is not None:
+        return round(lo + (hi - lo) * (0.3 + h * 0.4), 2 if hi - lo < 5 else 1)
+    if hi is not None:
+        if hi <= 0:
+            return round(hi - 4 - h * 6, 1)
+        return round(hi * (0.2 + h * 0.5), 3 if hi < 1 else 1)
+    if lo is not None:
+        return round(lo * (1.05 + h * 0.3), 2)
+    return round(10 + h * 5, 1)
+
+
+def _qual_rows(test: dict, subj: dict, block: dict, seed: str, evidence_id: str | None, fail_at: int | None = None) -> list[dict]:
+    n = max(1, block["required_locations"])
+    if test["code"] == "EQ-VEL":
+        n = 9
+    rows = []
+    for i in range(1, n + 1):
+        loc = f"L{i}" if n > 1 else ({"RM-DP": f"vs {(subj.get('room') or {}).get('dp_reference') or 'corridor'}",
+                                       "RM-TEMP": "Centre", "RM-RH": "Centre"}.get(test["code"]))
+        if test["result_type"] != "values":
+            rows.append({"seq": i, "location": loc, "vals": {}, "outcome": "pass", "file_id": evidence_id if test["evidence"] != "none" else None})
+            continue
+        vals = {}
+        for p in test["parameters"]:
+            lim = block["limits"].get(p["key"], {})
+            vals[p["key"]] = _qual_value(test, p, lim.get("low"), lim.get("high"), f"{seed}{test['code']}{subj['code']}{i}{p['key']}")
+        if test["code"] == "AHU-VOL":
+            vals = {"measured": round(12000 * (0.95 + _h(seed + subj["code"]) * 0.1)), "design": 12000.0}
+        if fail_at == i and "p05" in vals and block["limits"]["p05"].get("high"):
+            vals["p05"] = float(int(block["limits"]["p05"]["high"] * 1.14))
+        rows.append({"seq": i, "location": loc, "vals": vals, "outcome": None, "file_id": None})
+    return rows
+
+
+def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
+    """Requalification of the demo plant: the standard protocols (approved), room data for the rooms the four AHUs serve,
+    terminal HEPA filters, LAF units, compressed-air and nitrogen points of use, schedules with last year's completed
+    requalification, this year's plan approved, and AHU-01's open requalification filled in and ready to complete
+    (one particle location above the limit, so completing it shows the impact assessment and deviation)."""
+    import io
+    import json as _json
+
+    from .. import qual
+    from . import qualification as qr
+    from .files import save_upload
+    from .work import create_task, plan_content
+    tx, tid = call.tx, call.tenant_id
+    qr.ensure_classes(call)
+    tx.x("UPDATE asset_classes SET qual_role = 'equipment' WHERE code = 'FRIDGE' AND qual_role IS NULL")
+    classes = {r["code"]: r["id"] for r in tx.q("SELECT id, code FROM asset_classes")}
+    locs = {r["code"]: r for r in tx.q("SELECT id, code FROM locations WHERE site_id = %s::uuid", sid)}
+    assets = {r["code"]: r for r in tx.q("SELECT id, code, location_id, department_id FROM assets WHERE site_id = %s::uuid", sid)}
+    eng = tx.val("SELECT id FROM departments WHERE code = 'ENG'")
+    # vendor
+    vid = tx.val("SELECT id FROM vendors WHERE code = %s", QUAL_VENDOR[0])
+    if not vid:
+        c, name, kind, body, accno, days, scope, contacts = QUAL_VENDOR
+        vid = tx.val("INSERT INTO vendors (tenant_id, code, name, kind, scope, phone, email) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                     tid, c, name, kind, scope, contacts[0][2], contacts[0][3])
+        for cname, pos, phone, email, primary in contacts:
+            tx.x("INSERT INTO vendor_contacts (tenant_id, vendor_id, name, position, phone, email, is_primary) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                 tid, vid, cname, pos, phone, email, primary)
+    # LAF-01 is a laminar airflow unit
+    if "LAF-01" in assets:
+        tx.x("UPDATE assets SET class_id = %s WHERE id = %s AND class_id <> %s", classes["LAF"], assets["LAF-01"]["id"], classes["LAF"])
+    # new assets
+    n_assets = 0
+    seq = [(f"HEPA-{room[2:]}-{k}", "HEPA", f"Terminal HEPA filter {k} – {room}", f"فلتر HEPA طرفي {k} – {room}", room, None, "major")
+           for room, ahu, grade, *_r, nf in ROOM_DATA for k in range(1, nf + 1)]
+    for code, cls, en, ar, room, parent, crit in QUAL_ASSETS + seq:
+        if code in assets or room not in locs:
+            continue
+        pid = assets[parent]["id"] if parent and parent in assets else None
+        aid = tx.val("INSERT INTO assets (tenant_id, site_id, code, name_en, name_ar, class_id, parent_id, location_id, department_id,"
+                     " gmp_criticality, status, manufacturer, pm_required, qualification_required) VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s,"
+                     " %s, 'in_service', %s, %s, %s) RETURNING id",
+                     tid, sid, code, en, ar, classes[cls], pid, locs[room]["id"], eng, crit,
+                     {"HEPA": "Camfil", "LAF": "Esco", "POU": None, "N2GEN": "Parker"}.get(cls), cls in ("LAF", "N2GEN"), cls in ("LAF", "N2GEN"))
+        tx.x("INSERT INTO asset_status_history (tenant_id, asset_id, from_status, to_status, reason, source, user_id, user_name)"
+             " VALUES (%s, %s, NULL, 'in_service', 'Loaded as demonstration data', 'demo_data', %s, %s)", tid, aid, call.user["id"], call.user["full_name"])
+        assets[code] = {"id": aid, "code": code}
+        n_assets += 1
+    # room data
+    for room, ahu, grade, area, ach, dp, dmin, dmax, ref, _nf in ROOM_DATA:
+        if room not in locs or ahu not in assets:
+            continue
+        tx.x("UPDATE locations SET cleanroom_grade = %s WHERE id = %s", grade, locs[room]["id"])
+        tx.x("INSERT INTO room_specs (location_id, tenant_id, area_m2, volume_m3, design_ach, design_dp_pa, dp_min, dp_max, dp_reference,"
+             " temp_low, temp_high, rh_low, rh_high, served_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 18, 25, 30, 65, %s)"
+             " ON CONFLICT (location_id) DO NOTHING",
+             locs[room]["id"], tid, area, round(area * 3.2, 1), ach, dp, dmin, dmax, ref, assets[ahu]["id"])
+    # protocols, approved
+    protos = {}
+    for p in qual.LIBRARY:
+        code = _free_template_code(tx, p["code"])
+        t_id = str(tx.val(
+            "INSERT INTO templates (tenant_id, kind, code, title, title_ar, method_ref, description, system_type, suggested_interval_value,"
+            " suggested_interval_unit, status, approved_at, approved_by_name, source) VALUES (%s, 'qualification', %s, %s, %s, %s, %s, %s, %s, %s,"
+            " 'draft', NULL, NULL, 'demo') RETURNING id",
+            tid, code, p["title"], p["title_ar"], p["method_ref"], p.get("description"), p["system_type"], p["interval"][0], p["interval"][1]))
+        qr.write_tests(call, t_id, p["tests"])
+        tx.x("UPDATE templates SET status = 'approved', approved_at = now() - interval '400 days', approved_by_name = 'QA approver (demo)'"
+             " WHERE id = %s", t_id)
+        protos[p["code"]] = t_id
+    # evidence for visual tests: a short smoke-study report (PDF)
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas as _canvas
+    buf = io.BytesIO()
+    c = _canvas.Canvas(buf, pagesize=A4)
+    c.setFont("Helvetica-Bold", 14)
+    c.drawString(60, 780, "Airflow visualisation (smoke study) – DEMO")
+    c.setFont("Helvetica", 10)
+    for k, line in enumerate(["CleanAir Validation Services (demo). Fogger at the filter face and at critical points.",
+                              "Observation: unidirectional downflow over the work zone; no turbulence or backflow into",
+                              "the critical zone; smoke cleared within seconds after each intervention.",
+                              "Video recording kept by the contractor: SMK-DEMO-001.mp4. Result: complies."]):
+        c.drawString(60, 750 - k * 16, line)
+    c.showPage()
+    c.save()
+    try:
+        evidence = str(save_upload(call, buf.getvalue(), "smoke-study-report-demo.pdf", "attachment")["id"])
+    except ApiError:
+        evidence = None
+    # schedules, last requalification, open task
+    settings = work.effective_settings(tx.val("SELECT work_settings FROM tenants WHERE id = %s", tid))
+    n_sched = n_tasks = 0
+    counters: dict[int, int] = {}
+
+    def number(year: int) -> str:
+        if year not in counters:
+            counters[year] = _last_number(tx, "QL", year)
+        counters[year] += 1
+        tx.x("INSERT INTO counters (tenant_id, key, value) VALUES (%s, %s, %s)"
+             " ON CONFLICT (tenant_id, key) DO UPDATE SET value = greatest(counters.value, EXCLUDED.value)", tid, f"QL-{year}", counters[year])
+        return f"QL-{year}-{counters[year]:04d}"
+
+    def fill(task: dict, seed: str, fail: bool = False) -> None:
+        g = qr.grid(call, task)
+        tests = {str(x["id"]): x for x in g["tests"]}
+        subs = {s["key"]: s for s in g["subjects"]}
+        failed = False
+        for b in g["blocks"]:
+            tst, sub = tests[b["test_id"]], subs[b["subject"]]
+            fail_at = 3 if fail and not failed and tst["code"] == "RM-PC-R" and sub["code"] == "R-103" else None
+            failed = failed or bool(fail_at)
+            col, sid_ = ("asset_id", sub["asset_id"]) if sub["asset_id"] else ("room_id", sub["room_id"])
+            for r in _qual_rows(tst, sub, b, seed, evidence, fail_at):
+                tx.x(f"INSERT INTO qual_results (tenant_id, task_id, test_id, {col}, seq, location, vals, outcome, file_id, source)"
+                     " VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'demo')", tid, task["id"], tst["id"], sid_, r["seq"], r["location"],
+                     _json.dumps(r["vals"]), r["outcome"], r["file_id"])
+
+    for code, pcode, months, ago, fill_open in QUAL_SCHEDULES:
+        if code not in assets:
+            continue
+        aid = assets[code]["id"]
+        last = _back(today, ago, "month")
+        due = work.add_interval(last, months, "month")
+        tx.x("UPDATE assets SET qualification_required = true WHERE id = %s", aid)
+        s = tx.one("INSERT INTO schedules (tenant_id, site_id, asset_id, kind, template_id, interval_value, interval_unit, basis, performer,"
+                   " vendor_id, assignee_roles, certificate_required, last_done, next_due) VALUES (%s, %s, %s, 'qualification', %s, %s, 'month',"
+                   " 'fixed', 'external', %s, %s::text[], true, %s, %s) RETURNING *",
+                   tid, sid, aid, protos[pcode], months, vid, ["engineering_supervisor"], last, due)
+        n_sched += 1
+        sch = {"kind": "qualification", "interval_value": months, "interval_unit": "month", "basis": "fixed", "tol_before_value": None,
+               "tol_before_unit": None, "tol_after_value": None, "tol_after_unit": None}
+        st, en = work.window(last, sch, settings)
+        done = tx.one(
+            "INSERT INTO tasks (tenant_id, site_id, asset_id, schedule_id, kind, number, template_id, due_date, window_start, window_end, status,"
+            " performer, vendor_id, assignee_roles, certificate_required, accepted_at, accepted_by_name, performed_date, performed_by_name,"
+            " certificate_no, verdict, completed_at, completed_by_name, reviewed_at, reviewed_by_name, source)"
+            " VALUES (%s, %s, %s, %s, 'qualification', %s, %s, %s, %s, %s, 'completed', 'external', %s, %s::text[], true, %s,"
+            " 'Engineering supervisor (demo)', %s, 'CleanAir Validation Services (demo)', %s, 'pass', %s, 'Engineering supervisor (demo)', %s,"
+            " 'QA approver (demo)', 'demo') RETURNING *",
+            tid, sid, aid, s["id"], number(last.year), protos[pcode], last, st, en, vid, ["engineering_supervisor"],
+            dt.datetime.combine(last - dt.timedelta(days=3), dt.time(9, 0)), last, f"CAS-RQ-{last.year}-{100 + n_sched:03d}",
+            dt.datetime.combine(last, dt.time(16, 0)), dt.datetime.combine(last + dt.timedelta(days=2), dt.time(11, 0)))
+        fill(done, f"{code}{last}")
+        n_tasks += 1
+        t = create_task(call, s, due)
+        _p, yr, nn = t["number"].split("-")
+        counters[int(yr)] = max(counters.get(int(yr), _last_number(tx, "QL", int(yr))), int(nn))
+        n_tasks += 1
+        if fill_open:
+            tx.x("UPDATE tasks SET status = 'in_progress', accepted_at = now() - interval '6 days', accepted_by_name = 'Engineering supervisor (demo)',"
+                 " performed_date = %s, performed_by_name = 'CleanAir Validation Services (demo)', certificate_no = %s WHERE id = %s",
+                 today - dt.timedelta(days=2), f"CAS-RQ-{today.year}-{200 + n_sched:03d}", t["id"])
+            fill(tx.one("SELECT * FROM tasks WHERE id = %s", t["id"]), f"{code}{today}", fail=True)
+    for year, n in counters.items():
+        tx.x("INSERT INTO counters (tenant_id, key, value) VALUES (%s, %s, %s)"
+             " ON CONFLICT (tenant_id, key) DO UPDATE SET value = greatest(counters.value, EXCLUDED.value)", tid, f"QL-{year}", n)
+    # this year's and next year's requalification plans, approved
+    for year in (today.year, today.year + 1):
+        cnt = plan_content(call, sid, "qualification", year)
+        tx.x("INSERT INTO plans (tenant_id, site_id, kind, year, status, task_count, content_hash, reviewed_at, reviewed_by_name, approved_at,"
+             " approved_by_name, source) VALUES (%s, %s, 'qualification', %s, 'approved', %s, %s, now(), 'Engineering manager (demo)', now(),"
+             " 'QA approver (demo)', 'demo') ON CONFLICT DO NOTHING", tid, sid, year, cnt["count"], cnt["hash"])
+    return {"qual_protocols": len(protos), "qual_rooms": len(ROOM_DATA), "qual_assets": n_assets, "qual_schedules": n_sched, "qual_tasks": n_tasks}
+
+
+class QualDemoIn(BaseModel):
+    site_id: str | None = None
+
+
+@endpoint(auth="tenant_admin", body=QualDemoIn)
+def load_qualification_demo(call: Call):
+    """Add the qualification demo to a demo plant loaded before qualification existed."""
+    tx = call.tx
+    site = tx.one("SELECT s.id, s.code FROM sites s JOIN assets a ON a.site_id = s.id AND a.code = 'AHU-01'"
+                  + (" WHERE s.id = %s::uuid" if call.body.site_id else "") + " ORDER BY s.created_at LIMIT 1",
+                  *([call.body.site_id] if call.body.site_id else []))
+    if not site:
+        raise ApiError(404, "no_demo", "Load the demo plant first: no site with the demo assets (AHU-01) was found.")
+    if tx.val("SELECT 1 FROM schedules s JOIN assets a ON a.id = s.asset_id WHERE a.site_id = %s AND s.kind = 'qualification' LIMIT 1", site["id"]):
+        raise ApiError(409, "exists", "This site already has requalification planned.")
+    tx.x("SELECT set_config('app.status_change', 'demo', true)")
+    out = load_qualification(call, str(site["id"]), dt.date.today())
+    tx.x("SELECT set_config('app.status_change', '', true)")
+    tx.event("SAMPLE_DATA", "sites", str(site["id"]), "Qualification demo", out)
+    return {"site_id": str(site["id"]), "site_code": site["code"], **out}
