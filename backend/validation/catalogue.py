@@ -57,6 +57,8 @@ REQUIREMENTS = [
      "", ["test_oot_adjusted_and_fail"]),
     ("URS-CAL-05", "Calibration", "External vendors: send, return, certificate; the certificate AI proposes readings that a person checks.",
      "Annex 11 §5", ["test_external_vendor_with_certificate_ai", "test_convert_unit", "test_uncertainty_ratio_and_unit_mixups"]),
+    ("URS-CAL-07", "Calibration", "Each instrument has a versioned risk assessment (severity x occurrence x detectability) justifying its GMP criticality, calibration interval and critical parameters; QA approves it with an electronic signature; approved versions are frozen; assessments are flagged for review when due, after an out-of-tolerance result, or when the register or schedule no longer match.",
+     "11.10(e), 11.50, 11.70; Annex 11 §1, §5; ICH Q9", ["test_scoring_rules", "test_draft_review_approve_and_version", "test_ai_draft_and_review_flags"]),
     ("URS-CAL-06", "Calibration", "Overdue work is counted; tasks can be cancelled and schedules ended.", "", ["test_cancel_overdue_and_counts"]),
 
     # ---------------------------------------------------------------- preventive maintenance
@@ -142,6 +144,12 @@ TESTS = {
     "test_plan_approval_releases_work": ("The annual plan is reviewed and approved by two different people before tasks can start.", "Work refused before approval; allowed after; same person refused twice."),
     "test_plan_pdf": ("The annual plan prints as a PDF.", "Valid PDF with the plan rows."),
     "test_manual_ai_drafts_checklists": ("The AI drafts PM checklists from a manual; a person creates the checklist from the draft.", "Draft groups, items and spare parts; checklist created."),
+    "test_scoring_rules": ("The proposed criticality and interval follow the documented rules; occurrence follows the history; review flags are raised.",
+                           "Every boundary case (severity 5, RPN 48 and 18, occurrence 4 halving, non-GMP) gives the documented result."),
+    "test_draft_review_approve_and_version": ("A risk assessment is drafted from the template, completed, approved by QA with a signature, frozen, revised and printed.",
+                                              "Only authors edit; incomplete or unjustified assessments cannot be approved; only QA signs; asset criticality set; frozen in the database; v2 supersedes v1; PDF report."),
+    "test_ai_draft_and_review_flags": ("The AI drafts a risk assessment a person accepts or corrects, and approved assessments needing review are flagged.",
+                                       "AI result stored and its acceptance recorded with changed fields; occurrence raised to what the history supports; demo flags shown."),
     "test_printed_page_numbers": ("Checklist items cite the page number printed on the manual, read by ComMach from the page itself.", "'Page 42', 'Page 9-3 of 20' and a closing number are found; none when absent."),
     "test_manual_equipment_mismatch_is_flagged": ("A manual for another maker or model than the asset is flagged for the reviewer, whatever the AI says.", "Mismatch text names both; same equipment in other spelling not flagged."),
     "test_escalation_deviation_and_digest": ("Escalation levels 1–3 notify the right people; level 3 opens a deviation; the daily summary is e-mailed.", "Notifications, deviation and e-mails as expected."),

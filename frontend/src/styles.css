@@ -1944,3 +1944,22 @@ a.cm-tree-name:hover { color: var(--brand); text-decoration: underline; }
 .cm-focus .grow { flex: 1; }
 .cm-man-warn { margin: 6px 0 0; padding-inline-start: 18px; display: grid; gap: 4px; }
 .cm-man-warn .badge { margin-inline-end: 4px; }
+
+/* risk assessments */
+.cm-kpi-btn { background: none; border: 0; border-inline-end: 1px solid var(--line); text-align: start; cursor: pointer; font: inherit; color: inherit; }
+.cm-kpi-btn:hover { background: var(--surface-2, color-mix(in srgb, var(--text) 4%, transparent)); }
+.cm-kpi-btn.on { background: var(--brand-soft); box-shadow: inset 0 -2px 0 var(--brand); }
+.cm-ra-score { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.cm-ra-score-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.cm-ra-seg button { min-width: 38px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.cm-ra-result { display: grid; grid-template-columns: 180px 1fr; gap: 16px; padding: 12px 14px; border-radius: var(--r-md, 10px);
+  background: var(--brand-soft); }
+.cm-ra-rpn, .cm-ra-prop { display: flex; flex-direction: column; gap: 4px; }
+.cm-ra-rpn strong { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.cm-ra-params { min-width: 860px; }
+.cm-ra-params td { vertical-align: top; }
+.cm-ra-params .input, .cm-ra-params .textarea { width: 100%; min-width: 0; }
+.cm-ra-params th:nth-child(1) { width: 18%; } .cm-ra-params th:nth-child(2) { width: 14%; }
+.cm-ra-params th:nth-child(3) { width: 8%; } .cm-ra-params th:nth-child(4) { width: 13%; }
+.cm-ra-params th:nth-child(7) { width: 44px; }
+@media (max-width: 640px) { .cm-ra-result { grid-template-columns: 1fr; } }

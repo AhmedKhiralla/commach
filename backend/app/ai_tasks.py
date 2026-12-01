@@ -759,3 +759,99 @@ def _int(v):
         return max(1, min(100000, int(float(v)))) if v not in (None, "") else None
     except (TypeError, ValueError):
         return None
+
+
+# ------------------------------------------------------------------ instrument risk assessment
+PROMPTS["risk"] = "risk-v1"
+
+RISK_PROMPT = """You are a pharmaceutical QA and metrology specialist writing the first draft of an
+instrument risk assessment for calibration under GMP (ISPE GAMP Good Practice Guide: Calibration Management; ICH Q9 quality risk
+management). An engineer will review it and QA will approve it. Be specific to the instrument below.
+
+Do not invent product names, batch numbers, SOP numbers or specification limits that are not given. Where they are
+needed, write what the reviewer must fill in, in square brackets, e.g. "[products granulated on this line]".
+
+Score each question 1-5 using exactly these scales:
+{scales}
+
+Use the calibration history for occurrence: one out-of-tolerance result (verdict adjusted or fail) in the last three
+calibrations means at least 4; two or more means 5.
+
+Critical parameters: the measured quantities the process relies on, the calibration points that cover the range the
+process uses, and the tolerance the process needs (it must be tighter than or equal to what the process can accept).
+Start from the current calibration points when they are given; say if a point is missing for the range the process
+uses or if a tolerance looks too wide or too tight.
+
+Instrument:
+{context}
+
+Return JSON:
+{{"measures": "what it measures or controls, its range and resolution, one or two sentences",
+  "use_area": "product_contact | process_control | qc_release | environment | utility | support | non_gmp",
+  "products": "the products, processes or tests that rely on the reading",
+  "failure_effect": "what a wrong reading would do to product, patient or GMP data",
+  "controls": "other checks that would catch a wrong reading (or 'none known')",
+  "severity": 1-5, "severity_reason": "...",
+  "occurrence": 1-5, "occurrence_reason": "...",
+  "detectability": 1-5, "detectability_reason": "...",
+  "parameters": [{{"parameter": "...", "points": "e.g. 10, 100, 200", "unit": "g", "tolerance": "e.g. ± 0.1 %",
+                   "requirement": "what the process needs", "rationale": "why these points and this tolerance"}}],
+  "rationale": "why the criticality and calibration interval are right for this instrument",
+  "reviewer_notes": ["points the reviewer must check or fill in, one per item"]}}"""
+
+
+def run_risk(call: Call, ra: dict) -> dict:
+    from . import risk as rk
+    p = provider_for(call, "ai_risk")
+    a, cx = ra["asset"], ra["context"]
+    scales = "\n".join(f"{k}: " + "; ".join(f"{n} = {txt}" for n, txt in sorted(v.items(), reverse=True))
+                       for k, v in rk.SCALE.items())
+    pts = "; ".join(f"{x['parameter']} {float(x['nominal']):g} {x['unit'] or ''} tolerance {x['tolerance'] or '-'}"
+                    for x in cx["template_points"]) or "none"
+    hist = ", ".join(f"{h['performed_date']} {h['verdict']}" for h in cx["history"]) or "no calibrations recorded"
+    sch = cx["schedule"]
+    context = (
+        f"Asset {a['code']} – {a['name_en']}; class {a['class_name_en']}; {a['manufacturer'] or ''} {a['model'] or ''}; "
+        f"range {a['range_min'] if a['range_min'] is not None else '?'} – {a['range_max'] if a['range_max'] is not None else '?'} "
+        f"{a['unit'] or ''}; resolution {a['resolution'] or '?'}; accuracy {a['accuracy'] or '?'}.\n"
+        f"Location {a['location_code'] or '-'} {a['location_name_en'] or ''}; line {a['line_code'] or '-'} {a['line_name_en'] or ''}; "
+        f"part of {(a['parent_code'] + ' ' + (a['parent_name_en'] or '')) if a['parent_code'] else 'no equipment'}.\n"
+        f"Current GMP criticality in the register: {a['gmp_criticality']}.\n"
+        f"Calibration: {'every ' + str(sch['interval_value']) + ' ' + sch['interval_unit'] if sch else 'not scheduled'}; "
+        f"template {sch['template_code'] + ' ' + (sch['template_title'] or '') if sch and sch['template_code'] else 'none'}.\n"
+        f"Calibration points: {pts}.\nHistory (newest first): {hist}. Deviations recorded: {cx['deviations']}.\n"
+        f"What the assessor has written so far: measures: {ra['measures'] or '-'}; products: {ra['products'] or '-'}.")
+    try:
+        out = ai.chat(p, p.text_model, [{"role": "user", "content": RISK_PROMPT.format(scales=scales, context=context)}],
+                      max_tokens=3000, timeout=120)
+    except ai.AIUnavailable as e:
+        raise ApiError(502, "ai_failed", f"The AI could not draft the assessment: {e}")
+    record_usage(call, out.get("usage"))
+    d = out["data"] if isinstance(out["data"], dict) else {}
+    f: dict = {k: (str(d.get(k) or "").strip()[:8000] or None)
+               for k in ("measures", "products", "failure_effect", "controls", "severity_reason", "occurrence_reason",
+                         "detectability_reason", "rationale")}
+    f["use_area"] = d.get("use_area") if d.get("use_area") in (
+        "product_contact", "process_control", "qc_release", "environment", "utility", "support", "non_gmp") else None
+    for k in ("severity", "occurrence", "detectability"):
+        n = _int(d.get(k))
+        f[k] = n if n is not None and 1 <= n <= 5 else None
+    hint = cx.get("occurrence_hint")
+    if hint and (f["occurrence"] or 0) < hint:
+        f["occurrence"] = hint
+    params = []
+    for x in (d.get("parameters") or [])[:30]:
+        if isinstance(x, dict) and str(x.get("parameter") or "").strip():
+            params.append({k: (str(x.get(k)).strip()[:lim] if x.get(k) not in (None, "") else None)
+                           for k, lim in (("parameter", 200), ("points", 500), ("unit", 40), ("tolerance", 200),
+                                          ("requirement", 1000), ("rationale", 1000))})
+    f["parameters"] = params
+    notes = [str(n).strip()[:400] for n in (d.get("reviewer_notes") or []) if str(n).strip()][:15] \
+        if isinstance(d.get("reviewer_notes"), list) else []
+    proposal = rk.propose(f["use_area"], f["severity"], f["occurrence"], f["detectability"])
+    if proposal:
+        f["criticality"] = proposal["criticality"]
+        f["interval_value"], f["interval_unit"] = proposal["interval_value"], proposal["interval_unit"]
+    result = {"fields": f, "reviewer_notes": notes, "proposal": proposal}
+    s = store_suggestion(call, "risk", p, out["model"], result, input_sha=hashlib.sha256(context.encode()).hexdigest())
+    return {"suggestion": s, **result}

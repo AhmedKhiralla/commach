@@ -89,7 +89,7 @@ def status(features: dict | None) -> dict:
     from ..defaults import effective_features
     f = effective_features(features)
     on = bool(available())
-    keys = ("ai_nameplate", "ai_import", "ai_certificate", "ai_manual", "ai_impact", "ai_assistant")
+    keys = ("ai_nameplate", "ai_import", "ai_certificate", "ai_manual", "ai_impact", "ai_risk", "ai_assistant")
     return {"configured": on, **{k[3:]: on and f.get(k, True) for k in keys}}
 
 

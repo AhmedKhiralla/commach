@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   LuActivity, LuBoxes, LuBuilding2, LuCalendarRange, LuClipboardList, LuChartLine, LuSparkles, LuChevronDown, LuClipboardCheck, LuFileSpreadsheet, LuFileText,
   LuHouse, LuKeyRound, LuListTodo, LuOctagonAlert, LuLanguages, LuListChecks, LuLogOut, LuMapPin, LuMenu, LuMonitor, LuMoon, LuNetwork, LuScrollText,
-  LuSearch, LuSettings, LuShieldAlert, LuSun, LuTags, LuTruck, LuUsers, LuWrench, LuX,
+  LuSearch, LuSettings, LuShieldAlert, LuShieldCheck, LuSun, LuTags, LuTruck, LuUsers, LuWrench, LuX,
 } from "react-icons/lu";
 import { useI18n } from "../lib/i18n";
 import { Link, navigate, usePath } from "../lib/router";
@@ -43,6 +43,7 @@ function groupsFor(isPlatform: boolean, isAdmin: boolean, canAudit: boolean): Na
     { title: "nav.calibration", items: [
       { to: "/calibration", label: "nav.calWork", icon: <LuClipboardCheck /> },
       { to: "/calibration/templates", label: "nav.calTemplates", icon: <LuListChecks /> },
+      { to: "/calibration/risk", label: "nav.risk", icon: <LuShieldCheck /> },
       { to: "/calibration/impacts", label: "nav.impacts", icon: <LuShieldAlert /> },
       { to: "/plans/calibration", label: "nav.calPlan", icon: <LuCalendarRange /> },
     ] },

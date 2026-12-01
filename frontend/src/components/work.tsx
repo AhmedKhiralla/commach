@@ -149,7 +149,7 @@ export function SignDialog({ title, lead, meaning, onSign, onClose, submitLabel,
 
 export function problemText(p: string, t: ReturnType<typeof useI18n>["t"], tx: ReturnType<typeof useI18n>["tx"]) {
   if (p.startsWith("standard_invalid:")) return t("task.p.standard_invalid", { code: p.split(":")[1] });
-  return tx(`task.p.${p}`, tx(`ia.${p}`, p));
+  return tx(`task.p.${p}`, tx(`ra.miss.${p}`, tx(`ia.${p}`, p)));
 }
 
 // ------------------------------------------------------------------ schedule sheet

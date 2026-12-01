@@ -15,7 +15,7 @@ export interface Me {
   tenant: null | {
     id: string; code: string; name: string; country: string; timezone: string; default_language: Lang;
     features: Record<string, boolean>; terminology: Record<string, { en: string; ar: string }>;
-    ai: { configured: boolean; nameplate: boolean; import: boolean; certificate: boolean; manual: boolean; impact: boolean; assistant: boolean };
+    ai: { configured: boolean; nameplate: boolean; import: boolean; certificate: boolean; manual: boolean; impact: boolean; risk: boolean; assistant: boolean };
   };
   sites: Site[];
 }

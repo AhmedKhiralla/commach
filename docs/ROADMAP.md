@@ -105,5 +105,9 @@ a log of every assistant question with the look-ups it made. The assistant reads
 Pilot readiness (after Phase 6): validation pack with the executed OQ report, system check, load test — see
 [validation/README.md](validation/README.md).
 
+Instrument risk assessments (after the pilot readiness work, asked for by the pilot customer): a versioned,
+QA-signed assessment per instrument with severity × occurrence × detectability, the GMP criticality and calibration
+interval it justifies, the critical parameters, review flags and a PDF report.
+
 Possible next steps: breakdown work orders (EN003 breakdown note), building checklists (EN004), single sign-on across
 Comp11 Labs products, and spare-parts stock.

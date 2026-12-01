@@ -31,6 +31,9 @@ values, and **every field the person corrected** (AI value → final value). The
 
 ### Calibration records (Phase 2)
 
+- An approved instrument risk assessment is frozen by a database trigger; a change is a new version with its reason,
+  approved again by QA (`risk_approved`). The signature hash covers the scores, criticality, interval, critical
+  parameters, rationale and the rule-based proposal shown to the approver.
 - A completed calibration, an approved template and an approved impact assessment can no longer be changed:
   database triggers refuse updates to them and to their readings and standards. The only later change is the one-time review signature.
 - A task can be completed only with a signature (`calibration_completed`). The hash covers the record fields,

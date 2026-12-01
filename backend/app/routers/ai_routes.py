@@ -85,3 +85,13 @@ def manual(call: Call):
     elif b.class_id:
         expected = call.tx.val("SELECT name_en FROM asset_classes WHERE id = %s::uuid", b.class_id) or ""
     return run_manual(call, f, data, expected or "not given", asset=a)
+
+
+@endpoint(auth="tenant_user")
+def risk_draft(call: Call):
+    from ..ai_tasks import run_risk
+    from .risk import detail
+    ra = detail(call, call.path["risk_id"])
+    if not ra["can_edit"]:
+        raise ApiError(403, "forbidden", "This risk assessment cannot be changed by you.")
+    return run_risk(call, ra)

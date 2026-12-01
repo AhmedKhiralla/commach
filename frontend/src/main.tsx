@@ -31,6 +31,7 @@ import { PlanPage } from "./pages/Plans";
 import { TodoPage } from "./pages/Todo";
 import { DeviationPage, Deviations } from "./pages/Deviations";
 import { ImpactPage, Impacts } from "./pages/Impacts";
+import { RiskList, RiskPage } from "./pages/Risk";
 import { TaskPage } from "./pages/TaskPage";
 import { Templates } from "./pages/Templates";
 
@@ -63,6 +64,7 @@ function Routes() {
   if ((m = match("/plans/:kind", path)) && (m.kind === "calibration" || m.kind === "pm"))
     return gate(tenantUser, <PlanPage key={m.kind} kind={m.kind} />);
   if ((m = match("/calibration/impacts/:id", path))) return gate(tenantUser, <ImpactPage key={m.id} impactId={m.id} />);
+  if ((m = match("/calibration/risk/:id", path))) return gate(tenantUser, <RiskPage key={m.id} id={m.id} />);
   if ((m = match("/forms/:id", path))) return gate(tenantUser, <FormPage key={m.id} id={m.id} />);
   if ((m = match("/a/:code", path))) return gate(tenantUser, <ScanCode key={m.code} code={m.code} />);
   switch (path) {
@@ -74,6 +76,7 @@ function Routes() {
     case "/maintenance": return gate(tenantUser, <MaintenanceWork />);
     case "/maintenance/templates": return gate(tenantUser, <Templates key="pm" kind="pm" />);
     case "/calibration/impacts": return gate(tenantUser, <Impacts />);
+    case "/calibration/risk": return gate(tenantUser, <RiskList />);
     case "/forms": return gate(tenantUser, <FormsPage />);
     case "/analysis": return gate(tenantUser, <AnalysisPage />);
     case "/ask": return gate(tenantUser, <AskPage />);

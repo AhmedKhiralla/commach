@@ -65,6 +65,14 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
   - **Out of tolerance:** a failed calibration quarantines the asset under the completion signature; any OOT opens an
     **impact assessment** (period since the last good calibration, scope, products, risk, actions, conclusion) with an
     **AI first draft**, approved by QA with an e-signature.
+  - **Instrument risk assessments** (Calibration → Risk assessments): for each instrument, what it measures, how the
+    reading is used, the products and processes that rely on it, the effect of a wrong reading and other controls;
+    severity × occurrence × detectability scores (1–5, with written meanings) give the RPN, and ComMach proposes the GMP
+    criticality and calibration interval by documented rules. A different choice needs a rationale. Critical
+    parameters (points, tolerance, what the process needs) start from the calibration template. AI first draft; QA
+    approves with an e-signature (and may set the asset's criticality); approved versions are frozen, a revision is a
+    new version with a reason. Flags: periodic review due, out of tolerance since approval, register criticality or
+    schedule interval no longer matching. Printable PDF report per instrument; Risk tab on the asset page.
   - Overview, asset list and labels show the next due date and overdue counts; the asset page has a Calibration tab.
   - The demo plant now carries about two years of calibration history, two OOT results and their assessments.
 

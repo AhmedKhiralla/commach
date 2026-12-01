@@ -17,6 +17,7 @@ FEATURES: dict[str, dict] = {
     "ai_certificate":      {"group": "ai", "default": True},          # calibration certificate -> readings and verdict
     "ai_manual":           {"group": "ai", "default": True},          # manual PDF -> PM checklist, intervals, spare parts
     "ai_impact":           {"group": "ai", "default": True},          # out-of-tolerance impact assessment draft
+    "ai_risk":             {"group": "ai", "default": True},          # instrument risk assessment draft
     "ai_assistant":        {"group": "ai", "default": True},          # "Ask ComMach" chat
 }
 

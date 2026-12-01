@@ -14,7 +14,7 @@ from starlette.routing import Route
 
 from .config import settings
 from .routers import forms as forms_r
-from .routers import analysis, assistant, system
+from .routers import analysis, assistant, risk as risk_r, system
 from .routers import (ai_routes, assets, audit_trail, auth, company, excel, files, hierarchy, integration, labels, lists, todo,
                       platform, sample, work)
 
@@ -184,6 +184,15 @@ API_ROUTES = [
     Route("/api/analysis/pm-gaps", analysis.pm_gaps, methods=["GET"]),
     Route("/api/assets/{asset_id}/meter", analysis.get_meter, methods=["GET"]),
     Route("/api/assets/{asset_id}/meter", analysis.add_meter, methods=["POST"]),
+    Route("/api/risk", risk_r.list_risk, methods=["GET"]),
+    Route("/api/risk/{risk_id}", risk_r.get_risk, methods=["GET"]),
+    Route("/api/risk/{risk_id}", risk_r.update_risk, methods=["PATCH"]),
+    Route("/api/risk/{risk_id}", risk_r.discard_risk, methods=["DELETE"]),
+    Route("/api/risk/{risk_id}/approve", risk_r.approve_risk, methods=["POST"]),
+    Route("/api/risk/{risk_id}/ai-draft", ai_routes.risk_draft, methods=["POST"]),
+    Route("/api/risk/{risk_id}/pdf", risk_r.risk_pdf, methods=["GET"]),
+    Route("/api/assets/{asset_id}/risk", risk_r.asset_risk, methods=["GET"]),
+    Route("/api/assets/{asset_id}/risk", risk_r.create_risk, methods=["POST"]),
     Route("/api/assistant/ask", assistant.ask, methods=["POST"]),
     Route("/api/assistant/history", assistant.history, methods=["GET"]),
     # Audit trail

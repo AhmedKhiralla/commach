@@ -329,6 +329,7 @@ def load_sample(call: Call):
     cal_counts["plans"] = load_plans(call, sid, today)
     cal_counts["forms"] = load_forms(call)
     cal_counts.update(load_phase6(call, sid, ids, today))
+    cal_counts["risk_assessments"] = load_risk(call, sid, ids, today)
     tx.x("SELECT set_config('app.status_change', '', true)")
     if b.give_me_roles:
         for role in ("qa_approver", "engineering_manager", "qa_calibration_officer", "engineering_supervisor"):
@@ -911,3 +912,77 @@ def load_phase6(call: Call, sid: str, ids: dict[str, str], today: dt.date) -> di
     st = work.effective_settings(tx.val("SELECT work_settings FROM tenants WHERE id = %s", tid))
     hours.check(tx, today, st)
     return {"meter_readings": readings, "production_windows": windows, "hours_triggers": trig}
+
+
+# ================================================================== instrument risk assessments
+# (asset, months ago approved, review months, use, S, O, D, measures, products, effect, controls, requirement per parameter,
+#  rationale, draft only)
+RISK_DEMO = [
+    ("BAL-QC-01", 11, 36, "qc_release", 5, 1, 2, "Mass, 0–220 g, d = 0.01 mg.",
+     "Assay, content uniformity and dissolution standard weighings for all tablet and capsule products; reference standard preparation.",
+     "Wrong assay and uniformity results; a batch out of specification could be released, or a good batch rejected.",
+     "Daily check with E2 check weights (10 mg, 100 g) before use; system suitability in the HPLC methods.",
+     "Smallest weighing 10 mg needs ≤ 0.1 % (USP <41>); points cover 10 mg to 200 g.",
+     "Severity 5: results release product. Daily check weights find drift the same day (D 2). Stable history (O 1).", False),
+    ("PH-01", 20, 36, "qc_release", 4, 2, 2, "pH, 0–14, 0.01 pH resolution.",
+     "pH of purified water, oral solutions and dissolution media; in-process pH of syrups.",
+     "Wrong pH results; out-of-specification solution batches or wrong dissolution media.",
+     "Two-point buffer check before each use (pH 4.01 and 7.00).",
+     "Product specifications ± 0.3 pH; tolerance ± 0.05 pH keeps a 6:1 ratio.",
+     "Severity 4: QC release test. Buffer check before use (D 2).", False),
+    ("DPG-104", 38, 36, "environment", 3, 2, 3, "Room differential pressure, 0–60 Pa.",
+     "Pressure cascade of the granulation suite (grade D) protecting products from cross-contamination.",
+     "A cascade loss could go unseen; possible cross-contamination between rooms.",
+     "BMS pressure sensors read the same rooms; weekly reconciliation of gauge and BMS readings.",
+     "Cascade limits 10–15 Pa; points at 10, 30 and 50 Pa cover the working range.",
+     "Severity 3: GMP environment. Weekly BMS reconciliation (D 3).", False),
+    ("THG-110", 6, 36, "environment", 3, 2, 4, "Temperature 0–50 °C and humidity of the room.",
+     "Storage conditions of the room: label claim 'store below 30 °C'.",
+     "Storage outside label conditions not seen until the next calibration.",
+     "None besides this instrument.",
+     "Label claim 30 °C; tolerance ± 0.5 °C keeps a margin to the limit.",
+     "Severity 3 and RPN 24: major. 12 months matches the stable history.", False),
+    ("SC-02-RH", 0, 36, "environment", 4, 4, 3, "Relative humidity of the stability chamber, 10–90 %RH.",
+     "[stability studies stored in SC-02: products and conditions to confirm]",
+     "Stability samples stored outside ICH conditions; study results could be invalid.",
+     "Independent data logger in the chamber, reviewed monthly.",
+     "ICH 75 %RH ± 5 %RH; tolerance ± 2 %RH keeps a margin.",
+     "Last calibration found it out of tolerance (O 4).", True),
+]
+
+
+def load_risk(call: Call, sid: str, ids: dict[str, str], today: dt.date) -> int:
+    """Approved assessments for a few instruments (one due for review, one with an out-of-tolerance result since it was
+    approved) and a draft, so the risk register has every state to show."""
+    from .. import risk
+    tx, tid = call.tx, call.tenant_id
+    n = 0
+    for code, ago, review, use, s, o, d, measures, products, effect, controls, req, rationale, draft in RISK_DEMO:
+        aid = ids.get(code)
+        if not aid:
+            continue
+        sch = tx.one("SELECT interval_value, interval_unit, template_id FROM schedules WHERE asset_id = %s AND kind = 'calibration'"
+                     " ORDER BY created_at LIMIT 1", aid)
+        items = tx.q("SELECT * FROM template_items WHERE template_id = %s ORDER BY seq", sch["template_id"]) \
+            if sch and sch["template_id"] else []
+        params = risk.parameters_from_template(items)
+        for prm in params:
+            prm["requirement"] = req
+            prm["rationale"] = "Points cover the range the process uses."
+        p = risk.propose(use, s, o, d)
+        crit = tx.val("SELECT gmp_criticality FROM assets WHERE id = %s", aid) if not draft else p["criticality"]
+        approved_at = None if draft else dt.datetime.combine(today - dt.timedelta(days=round(ago * 30.4)), dt.time(10, 30),
+                                                              tzinfo=dt.timezone.utc)
+        tx.x("INSERT INTO risk_assessments (tenant_id, site_id, asset_id, number, status, measures, use_area, products, failure_effect,"
+             " controls, severity, occurrence, detectability, criticality, interval_value, interval_unit, parameters, rationale,"
+             " review_months, review_due, approved_at, approved_by_name, source, created_by_name)"
+             " VALUES (%s, %s::uuid, %s, cm_next_number(%s, 'RA', 4), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb,"
+             " %s, %s, %s, %s, %s, 'demo', %s)",
+             tid, sid, aid, tid, "draft" if draft else "approved", measures, use, products, effect, controls, s, o, d, crit,
+             (p["interval_value"] if draft else sch["interval_value"]) if sch else None,
+             (p["interval_unit"] if draft else sch["interval_unit"]) if sch else None,
+             json.dumps(params), rationale, review,
+             None if draft else (approved_at.date() + dt.timedelta(days=round(review * 30.4375))),
+             approved_at, None if draft else "Demo QA approver", "Demo engineer")
+        n += 1
+    return n

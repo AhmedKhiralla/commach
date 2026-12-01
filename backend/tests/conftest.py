@@ -173,6 +173,14 @@ class FakeAI:
                 nums = _re.findall(r"CAL-\d{4}-\d{4}", text)
                 content = {"answer": f"The last calibration was **{nums[0] if nums else 'none'}**.",
                            "refs": [{"type": "task", "code": nums[0] if nums else ""}, {"type": "asset", "code": "THG-110"}]}
+        elif "instrument risk assessment" in text:
+            content = {"measures": "Temperature and humidity of the finished goods store.", "use_area": "environment",
+                       "products": "[products stored in the warehouse]", "failure_effect": "Storage outside label conditions not seen.",
+                       "controls": "none known", "severity": 3, "severity_reason": "Storage conditions.", "occurrence": "2",
+                       "occurrence_reason": "Stable type.", "detectability": 4, "detectability_reason": "Only at calibration.",
+                       "parameters": [{"parameter": "Temperature", "points": "15, 25, 30", "unit": "°C", "tolerance": "± 0.5 °C",
+                                       "requirement": "Store below 25 °C", "rationale": "Covers the storage range."}, {"parameter": ""}],
+                       "rationale": "Environment monitoring.", "reviewer_notes": ["Confirm the products stored."]}
         elif "impact assessment" in text:
             content = {"summary": "The balance was found out of tolerance at 100 g.", "scope": "QC balance room R-203.",
                        "products": "Review assay results weighed on the balance during the period.", "risk": "medium",
