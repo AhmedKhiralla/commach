@@ -163,3 +163,15 @@ def test_ai_draft_and_review_flags(plant, fake_ai):
     assert "review_due" in by["DPG-104"]["flags"]                                     # demo: approved 38 months ago
     _, ok, _ = admin.get("/api/risk?state=approved")
     assert "THG-110" in {r["code"] for r in ok["items"]}
+
+
+def test_impact_ai_uses_risk_assessment(plant, fake_ai):
+    admin = plant["admin"]
+    _, lst, _ = admin.get("/api/impacts")
+    ia = next(i for i in lst["items"] if i["asset_code"] == "PH-01" and i["status"] == "draft")
+    status, i, _ = admin.get(f"/api/impacts/{ia['id']}")
+    assert i["risk_assessment"]["number"].startswith("RA-") and i["deviation"]["number"].startswith("DEV-")   # demo links
+    status, d, _ = admin.post(f"/api/impacts/{ia['id']}/ai-draft")
+    assert status == 200 and d["risk_assessment"]["number"] == i["risk_assessment"]["number"]
+    prompt = fake_ai.requests[-1]["body"]["messages"][0]["content"]
+    assert "Approved risk assessment RA-" in prompt and "pH of purified water" in prompt and "process needs" in prompt

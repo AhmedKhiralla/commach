@@ -503,6 +503,10 @@ say exactly which records QA must pull (for example "batches processed on line L
 Instrument and result:
 {context}
 
+When the instrument's approved risk assessment is given, use it: its "products and processes that rely on it" are the
+starting scope, its "effect of a wrong reading" and severity guide the risk, and compare the as-found error with the
+tolerance the process needs (critical parameters). Say if the result means the risk assessment should be revised.
+
 Return JSON:
 {{"summary": "what was found, in 2-4 sentences",
   "scope": "which rooms, lines, equipment, processes or tests relied on this instrument during the period",
@@ -510,7 +514,8 @@ Return JSON:
   "risk": "low" | "medium" | "high",
   "risk_reason": "one or two sentences why",
   "actions": "numbered list of actions (containment, record review, recalculation, CAPA, re-qualification)",
-  "conclusion": "a draft conclusion that QA must confirm after the review"}}"""
+  "conclusion": "a draft conclusion that QA must confirm after the review",
+  "risk_assessment_review": "whether and why the instrument's risk assessment should be revised (occurrence, interval, tolerance), or 'no risk assessment'"}}"""
 
 
 def run_impact(call: Call, i: dict) -> dict:
@@ -529,6 +534,17 @@ def run_impact(call: Call, i: dict) -> dict:
                f"verdict {i['verdict']} (adjusted = out of tolerance as found, corrected as left; fail = still out of tolerance).\n"
                f"Readings: {pts}\nPeriod at risk: from the last calibration in tolerance ({i['period_from'] or 'unknown'}) "
                f"to {i['period_to']}.")
+    ra = i.get("risk_assessment")
+    if ra:
+        params = "; ".join(f"{x.get('parameter')} points {x.get('points') or '-'} {x.get('unit') or ''} tolerance {x.get('tolerance') or '-'}"
+                           f" (process needs: {x.get('requirement') or '-'})" for x in ra["parameters"] or [])
+        context += (f"\nApproved risk assessment {ra['number']} v{ra['version']} ({ra['approved_at']:%Y-%m-%d}): used for {ra['use_area']};"
+                    f" relied on by: {ra['products'] or '-'}; effect of a wrong reading: {ra['failure_effect'] or '-'};"
+                    f" other controls: {ra['controls'] or '-'}; severity {ra['severity']}, occurrence {ra['occurrence']},"
+                    f" detectability {ra['detectability']}; criticality {ra['criticality']}; interval {ra['interval_value']}"
+                    f" {ra['interval_unit']}. Critical parameters: {params or '-'}.")
+    else:
+        context += "\nNo approved risk assessment for this instrument."
     try:
         out = ai.chat(p, p.text_model, [{"role": "user", "content": IMPACT_PROMPT.format(context=context)}],
                       max_tokens=2500, timeout=120)
@@ -541,7 +557,9 @@ def run_impact(call: Call, i: dict) -> dict:
         fields["actions"] = "\n".join(f"{n}. {x}" for n, x in enumerate(d["actions"], 1))
     risk = d.get("risk") if d.get("risk") in ("low", "medium", "high") else None
     fields["risk"] = risk
-    result = {"fields": fields, "risk_reason": str(d.get("risk_reason") or "")[:1000]}
+    result = {"fields": fields, "risk_reason": str(d.get("risk_reason") or "")[:1000],
+              "risk_assessment_review": str(d.get("risk_assessment_review") or "")[:1000] or None,
+              "risk_assessment": {"id": str(ra["id"]), "number": ra["number"], "version": ra["version"]} if ra else None}
     s = store_suggestion(call, "impact", p, out["model"], result, input_sha=hashlib.sha256(context.encode()).hexdigest())
     return {"suggestion": s, **result}
 

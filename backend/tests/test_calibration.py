@@ -183,8 +183,19 @@ def test_oot_adjusted_and_fail(lab):
     _, a, _ = cal.get(f"/api/assets/{A['BAL-B']['id']}")
     assert a["status"] == "in_service"  # adjusted back into tolerance: usable, past use assessed
     iid = done["impact_created"]["id"]
+    # the out-of-tolerance result also opened a deviation linked to the impact assessment (default company rule)
+    dev = done["deviation_created"]
+    assert dev and dev["number"].startswith("DEV-")
+    _, dv, _ = qa.get(f"/api/deviations/{dev['id']}")
+    assert dv["kind"] == "oot" and dv["impact_number"] == done["impact_created"]["number"] and dv["impact_status"] == "draft"
+    qa.patch(f"/api/deviations/{dev['id']}", {"root_cause": "Drift of the load cell.", "actions": "Adjusted; interval reviewed."})
+    status, err, _ = qa.post(f"/api/deviations/{dev['id']}/close", sign(qa, "qa2@nile.test", PW["qa2"]))
+    assert status == 409 and err["error"]["code"] == "impact_open"          # closed only after the impact assessment
+    _, todo, _ = qa.get("/api/todo")
+    assert any(x["id"] == dev["id"] and not x["ready_to_close"] for x in todo["deviations"])
     status, d, _ = qa.post(f"/api/impacts/{iid}/ai-draft")
     assert status == 200 and d["fields"]["risk"] == "medium" and d["fields"]["actions"].startswith("1. Quarantine")
+    assert d["risk_assessment"] is None and d["risk_assessment_review"]
     status, err, _ = qa.post(f"/api/impacts/{iid}/approve", sign(qa, "qa2@nile.test", PW["qa2"]))
     assert status == 422
     status, i, _ = qa.patch(f"/api/impacts/{iid}", {**{k: d["fields"][k] for k in ("summary", "scope", "products", "actions", "risk")},
@@ -194,7 +205,11 @@ def test_oot_adjusted_and_fail(lab):
     status, err, _ = cal.post(f"/api/impacts/{iid}/approve", sign(cal, "cal@nile.test", PW["cal"]))
     assert status == 403
     status, i, _ = qa.post(f"/api/impacts/{iid}/approve", sign(qa, "qa2@nile.test", PW["qa2"]))
-    assert status == 200 and i["status"] == "approved"
+    assert status == 200 and i["status"] == "approved" and i["deviation"]["number"] == dev["number"]
+    _, todo, _ = qa.get("/api/todo")
+    assert any(x["id"] == dev["id"] and x["ready_to_close"] for x in todo["deviations"])
+    status, dv, _ = qa.post(f"/api/deviations/{dev['id']}/close", sign(qa, "qa2@nile.test", PW["qa2"]))
+    assert status == 200 and dv["status"] == "closed"
     assert qa.patch(f"/api/impacts/{iid}", {"summary": "x"})[0] == 403
     # the next one fails: as left still out -> quarantined under the completion signature
     nxt = done["next_task"]["id"]

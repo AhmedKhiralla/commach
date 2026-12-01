@@ -185,7 +185,8 @@ class FakeAI:
             content = {"summary": "The balance was found out of tolerance at 100 g.", "scope": "QC balance room R-203.",
                        "products": "Review assay results weighed on the balance during the period.", "risk": "medium",
                        "risk_reason": "Error is small relative to assay limits.", "actions": ["Quarantine", "Review results"],
-                       "conclusion": "Draft: no product impact expected pending the review."}
+                       "conclusion": "Draft: no product impact expected pending the review.",
+                       "risk_assessment_review": "No risk assessment: write one for this instrument."}
         else:
             content = {"ok": True}
         return {"model": body["model"], "choices": [{"message": {"role": "assistant", "content": json.dumps(content, ensure_ascii=False)}}],

@@ -60,6 +60,7 @@ WORK_DEFAULTS = {
     "due_soon_days": 30,           # "due soon" on the overview and work lists
     "quarantine_on_fail": True,    # a failed calibration quarantines the asset with the completion signature
     "uncertainty_ratio_min": 4,    # test uncertainty ratio expected on certificates (warning below it)
+    "deviation_on_oot": ["critical", "major", "minor"],   # GMP criticalities for which an out-of-tolerance result opens a deviation
 }
 
 

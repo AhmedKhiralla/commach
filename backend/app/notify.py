@@ -346,10 +346,13 @@ def build_todo(tx: db.Tx, user_id: str, is_admin: bool, today: dt.date, horizon:
         if "qa_approver" in roles.get(str(i["site_id"]), set()):
             approvals.append({"type": "impact", "id": i["id"], "number": i["number"], "asset_code": i["asset_code"]})
     deviations = [d for d in tx.q("SELECT d.id, d.number, d.title, d.site_id, d.created_at, a.code AS asset_code,"
-                                  " t.number AS task_number, t.status AS task_status, t.performed_date, t.verdict,"
-                                  " (t.status = 'completed') AS ready_to_close FROM deviations d"
+                                  " t.number AS task_number, t.status AS task_status, t.performed_date, t.verdict, d.kind,"
+                                  " i.number AS impact_number, i.status AS impact_status,"
+                                  " CASE WHEN d.kind = 'oot' THEN coalesce(i.status = 'approved', false) ELSE coalesce(t.status = 'completed', false)"
+                                  " END AS ready_to_close FROM deviations d"
                                   " JOIN assets a ON a.id = d.asset_id LEFT JOIN tasks t ON t.id = d.task_id"
-                                  " WHERE d.status = 'open' ORDER BY (t.status = 'completed') DESC NULLS LAST, d.created_at")
+                                  " LEFT JOIN impact_assessments i ON i.id = d.impact_id"
+                                  " WHERE d.status = 'open' ORDER BY ready_to_close DESC, d.created_at")
                   if is_admin or roles.get(str(d["site_id"]), set()) & {"qa_approver", "engineering_manager"}]
     overdue = [r for r in rows if r["overdue"]]
     soon = [r for r in rows if not r["overdue"] and r["due_date"] <= today + dt.timedelta(days=7)]

@@ -139,6 +139,7 @@ export const calEn = {
   "task.reviewed": "Reviewed and signed by {name}",
   "task.impact": "Impact assessment {number}",
   "task.impactNew": "An impact assessment {number} was opened for QA.",
+  "task.impactDevNew": "Impact assessment {number} and deviation {dev} were opened for QA.",
   "task.nextCreated": "Next calibration due {date} ({number}).",
   "task.problems": "Not complete yet:",
   "task.p.performed_date": "the date performed",
@@ -302,6 +303,8 @@ export const calEn = {
   "ws.addBand": "Add band",
   "ws.dueSoon": "\"Due soon\" means within (days)",
   "ws.quarantine": "Quarantine the asset when a calibration fails",
+  "ws.ootDev": "Open a deviation when a calibration is out of tolerance, for assets that are",
+  "ws.ootDev.help": "The deviation is linked to the impact assessment and can be closed only after the impact assessment is approved.",
   "ws.ratio": "Minimum test uncertainty ratio on certificates",
 
   // overview
@@ -471,6 +474,7 @@ export const calAr: Record<keyof typeof calEn, string> = {
   "task.reviewed": "راجعها ووقعها {name}",
   "task.impact": "تقييم الأثر {number}",
   "task.impactNew": "تم فتح تقييم الأثر {number} للجودة.",
+  "task.impactDevNew": "تم فتح تقييم الأثر {number} والانحراف {dev} للجودة.",
   "task.nextCreated": "المعايرة التالية مستحقة {date} ({number}).",
   "task.problems": "لم يكتمل بعد:",
   "task.p.performed_date": "تاريخ التنفيذ",
@@ -629,6 +633,8 @@ export const calAr: Record<keyof typeof calEn, string> = {
   "ws.addBand": "إضافة نطاق",
   "ws.dueSoon": "«مستحقة قريبًا» تعني خلال (أيام)",
   "ws.quarantine": "حجز الأصل عند فشل المعايرة",
+  "ws.ootDev": "فتح انحراف عندما تكون المعايرة خارج السماحية، للأصول ذات الأهمية",
+  "ws.ootDev.help": "يرتبط الانحراف بتقييم الأثر، ولا يمكن إغلاقه إلا بعد اعتماد تقييم الأثر.",
   "ws.ratio": "أقل نسبة عدم يقين مقبولة في الشهادات",
 
   "ov.overdue": "متأخرة",

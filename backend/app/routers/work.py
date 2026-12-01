@@ -84,6 +84,7 @@ class WorkSettingsIn(BaseModel):
     due_soon_days: int = Field(default=30, ge=1, le=180)
     quarantine_on_fail: bool = True
     uncertainty_ratio_min: float = Field(default=4, ge=1, le=10)
+    deviation_on_oot: list[Literal["critical", "major", "minor", "non_gmp"]] | None = None
 
 
 @endpoint(auth="tenant_user")
@@ -111,6 +112,7 @@ def update_work_settings(call: Call):
         tol[kind] = sorted(rows, key=lambda r: (r["up_to_days"] is None, r["up_to_days"] or 0))
     data = {"tolerance": {**settings_of(call)["tolerance"], **tol}, "due_soon_days": b.due_soon_days,
             "quarantine_on_fail": b.quarantine_on_fail, "uncertainty_ratio_min": b.uncertainty_ratio_min,
+            "deviation_on_oot": sorted(set(b.deviation_on_oot)) if b.deviation_on_oot is not None else settings_of(call)["deviation_on_oot"],
             "calendar": settings_of(call)["calendar"]}
     data["escalation"] = settings_of(call)["escalation"]
     if b.escalation is not None:
@@ -1155,19 +1157,46 @@ def complete_task(call: Call):
             hours.on_completed(call.tx, s["id"])
             nxt = create_task(call, s, due)
     impact = None
+    oot_dev = None
     if cal and work.is_oot(v):
         impact = open_impact(call, t, a)
+        if a["gmp_criticality"] in st.get("deviation_on_oot", []):
+            oot_dev = open_oot_deviation(call, t, a, v, impact)
     deviation_ready(call, t, a, v, impact)
     out = task_detail(call, tid)
     out["next_task"] = nxt
     out["impact_created"] = impact
+    out["deviation_created"] = oot_dev
     return out
+
+
+def open_oot_deviation(call: Call, t: dict, a: dict, verdict: str, impact: dict) -> dict:
+    """An out-of-tolerance result also opens a deviation (company setting), linked to its impact assessment; QA closes it
+    after the impact assessment is approved."""
+    from .. import notify
+    num = notify._number(call.tx, call.tenant_id, "DEV", 3)
+    result = {"adjusted": "out of tolerance as found and adjusted", "fail": "failed (out of tolerance, not adjusted)"}[verdict]
+    d = call.tx.one(
+        "INSERT INTO deviations (tenant_id, site_id, asset_id, task_id, number, title, description, kind, impact_id)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'oot', %s) RETURNING id, number",
+        call.tenant_id, t["site_id"], t["asset_id"], t["id"], num, f"Out of tolerance: {t['number']} of {a['code']}",
+        f"Calibration {t['number']} of {a['code']} {a['name_en']} (GMP criticality {a['gmp_criticality']}) performed"
+        f" {t['performed_date']:%d %b %Y}: {result}. Impact assessment {impact['number']} covers the results"
+        + (f" since {impact['period_from']:%d %b %Y}." if impact["period_from"] else " since the instrument came into use.")
+        + " Raised automatically by the company's out-of-tolerance rule.", impact["id"])
+    people = notify.role_holders(call.tx, t["site_id"], ["qa_approver", "engineering_manager"])
+    people = notify.with_delegates(call.tx, people, today(call)) or people
+    notify.notify(call.tx, call.tenant_id, people, "deviation", f"Deviation {d['number']}: {a['code']} out of tolerance",
+                  f"{t['number']} on {a['code']} was {result}. Deviation {d['number']} and impact assessment {impact['number']}"
+                  " were opened. Approve the impact assessment, record the root cause and actions, then close the deviation.",
+                  f"/deviations/{d['id']}", task_id=t["id"], level=3, email="deviation")
+    return d
 
 
 def deviation_ready(call: Call, t: dict, a: dict, verdict: str, impact: dict | None) -> None:
     """The late work behind an open deviation is done: tell the people who close deviations, at once."""
     from .. import notify
-    devs = call.tx.q("SELECT id, number FROM deviations WHERE task_id = %s AND status = 'open'", t["id"])
+    devs = call.tx.q("SELECT id, number FROM deviations WHERE task_id = %s AND status = 'open' AND kind = 'overdue'", t["id"])
     if not devs:
         return
     people = notify.role_holders(call.tx, t["site_id"], ["qa_approver", "engineering_manager"])
@@ -1195,7 +1224,7 @@ def open_impact(call: Call, t: dict, a: dict) -> dict:
                             " AND verdict = 'pass' AND performed_date < %s", t["asset_id"], t["kind"], t["performed_date"])
     number = call.tx.val("SELECT cm_next_number(%s::uuid, 'IA', 3)", call.tenant_id)
     return call.tx.one("INSERT INTO impact_assessments (tenant_id, site_id, asset_id, task_id, number, period_from, period_to)"
-                       " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id, number",
+                       " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id, number, period_from",
                        call.tenant_id, t["site_id"], a["id"], t["id"], number, last_pass, t["performed_date"])
 
 
@@ -1293,6 +1322,11 @@ def impact_detail(call: Call, iid: str) -> dict:
                                  " WHERE id = %s", i["approved_signature_id"]) if i["approved_signature_id"] else None
     i["ai"] = call.tx.one("SELECT id, model, status, changed_fields, reviewed_by_name FROM ai_suggestions WHERE id = %s",
                           i["ai_suggestion_id"]) if i["ai_suggestion_id"] else None
+    i["risk_assessment"] = call.tx.one(
+        "SELECT id, number, version, approved_at, use_area, products, failure_effect, controls, severity, occurrence, detectability,"
+        " criticality, interval_value, interval_unit, parameters FROM risk_assessments WHERE asset_id = %s AND status = 'approved'",
+        i["asset_id"])
+    i["deviation"] = call.tx.one("SELECT id, number, status FROM deviations WHERE impact_id = %s", i["id"])
     roles = site_roles(call, str(i["site_id"]))
     i["can_edit"] = i["status"] == "draft" and bool(roles & (REVIEWERS["calibration"] | EDITORS)) or (i["status"] == "draft" and is_admin(call))
     i["can_approve"] = i["status"] == "draft" and "qa_approver" in roles

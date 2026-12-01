@@ -111,7 +111,7 @@ export const todoEn = {
 
   // deviations
   "dev.title": "Deviations",
-  "dev.lead": "Raised automatically when GMP work stays overdue beyond the escalation rules. QA closes each one with the root cause and actions.",
+  "dev.lead": "Raised automatically when GMP work stays overdue beyond the escalation rules, or when a calibration is out of tolerance (company setting). QA closes each one with the root cause and actions.",
   "dev.number": "Deviation",
   "dev.status.open": "Open",
   "dev.status.closed": "Closed",
@@ -169,6 +169,12 @@ export const todoEn = {
   "es.st.sent": "Sent",
   "es.st.failed": "Failed",
   "es.st.not_configured": "Not sent (not configured)",
+  "dev.kind.overdue": "Overdue work",
+  "dev.kind.oot": "Out of tolerance",
+  "dev.oot.waiting": "Opened by an out-of-tolerance result. It can be closed after impact assessment {ia} is approved:",
+  "dev.oot.ready": "Impact assessment {ia} is approved. Record the root cause and the actions, then close the deviation:",
+  "dev.readyToCloseOot": "Impact assessed – ready to close",
+  "dev.waitingImpact": "Waiting for {ia}",
   "dev.readyToClose": "Work done – ready to close",
   "dev.workDone": "The work is done: {task} was completed on {date}, result {verdict}. Record the root cause and the actions, then close the deviation with your signature.",
 };
@@ -278,7 +284,7 @@ export const todoAr: Record<keyof typeof todoEn, string> = {
   "esc.deviation": "فُتح انحراف",
 
   "dev.title": "الانحرافات",
-  "dev.lead": "تُفتح تلقائيًا عندما يظل عمل GMP متأخرًا بعد قواعد التصعيد. تغلق الجودة كل انحراف بالسبب الجذري والإجراءات.",
+  "dev.lead": "تُفتح تلقائيًا عندما يظل عمل GMP متأخرًا بعد قواعد التصعيد، أو عندما تكون المعايرة خارج السماحية (إعداد الشركة). تغلق الجودة كل انحراف بالسبب الجذري والإجراءات.",
   "dev.number": "الانحراف",
   "dev.status.open": "مفتوح",
   "dev.status.closed": "مغلق",
@@ -333,6 +339,12 @@ export const todoAr: Record<keyof typeof todoEn, string> = {
   "es.st.sent": "أُرسل",
   "es.st.failed": "فشل",
   "es.st.not_configured": "لم يُرسل (غير مُعد)",
+  "dev.kind.overdue": "عمل متأخر",
+  "dev.kind.oot": "خارج السماحية",
+  "dev.oot.waiting": "فُتح بسبب نتيجة خارج السماحية. يمكن إغلاقه بعد اعتماد تقييم الأثر {ia}:",
+  "dev.oot.ready": "تم اعتماد تقييم الأثر {ia}. سجّل السبب الجذري والإجراءات ثم أغلق الانحراف:",
+  "dev.readyToCloseOot": "تم تقييم الأثر – جاهز للإغلاق",
+  "dev.waitingImpact": "بانتظار {ia}",
   "dev.readyToClose": "تم العمل – جاهز للإغلاق",
   "dev.workDone": "تم العمل: أُنجزت {task} في {date} والنتيجة {verdict}. سجّل السبب الجذري والإجراءات ثم أغلق الانحراف بتوقيعك.",
 };

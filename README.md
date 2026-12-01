@@ -64,7 +64,10 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
     value of every field are recorded.
   - **Out of tolerance:** a failed calibration quarantines the asset under the completion signature; any OOT opens an
     **impact assessment** (period since the last good calibration, scope, products, risk, actions, conclusion) with an
-    **AI first draft**, approved by QA with an e-signature.
+    **AI first draft** (which reads the instrument's approved risk assessment: its uses, effect of a wrong reading and
+    critical parameters), approved by QA with an e-signature. By company setting (Settings → Work, per GMP
+    criticality) an OOT result also opens a **deviation** linked to the impact assessment; QA can close it only after
+    the impact assessment is approved.
   - **Instrument risk assessments** (Calibration → Risk assessments): for each instrument, what it measures, how the
     reading is used, the products and processes that rely on it, the effect of a wrong reading and other controls;
     severity × occurrence × detectability scores (1–5, with written meanings) give the RPN, and ComMach proposes the GMP

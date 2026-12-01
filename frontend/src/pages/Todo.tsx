@@ -27,7 +27,7 @@ interface Approval {
 }
 interface Todo {
   today: string; overdue: TodoTask[]; soon: TodoTask[]; later: TodoTask[]; to_accept: TodoTask[]; to_review: TodoTask[];
-  approvals: Approval[]; deviations: { id: string; number: string; title: string; asset_code: string; created_at: string; ready_to_close?: boolean; task_number?: string | null }[];
+  approvals: Approval[]; deviations: { id: string; number: string; title: string; asset_code: string; created_at: string; ready_to_close?: boolean; task_number?: string | null; kind?: "overdue" | "oot"; impact_number?: string | null }[];
   counts: Record<string, number>; delegated_from_names: string[];
 }
 
@@ -269,7 +269,8 @@ export function TodoPage() {
                 {data.deviations.map((d) => (
                   <li key={d.id}><LuOctagonAlert aria-hidden className="text-danger" />
                     <Link to={`/deviations/${d.id}`} className="grow"><span className="mono-id">{d.number}</span> · {d.title}</Link>
-                    {d.ready_to_close && <Badge tone="ok">{t("dev.readyToClose")}</Badge>}</li>
+                    {d.ready_to_close ? <Badge tone="ok">{t(d.kind === "oot" ? "dev.readyToCloseOot" : "dev.readyToClose")}</Badge>
+                      : d.kind === "oot" ? <Badge tone="warn">{t("dev.waitingImpact", { ia: d.impact_number ?? "" })}</Badge> : null}</li>
                 ))}
               </ul>
             </Section>

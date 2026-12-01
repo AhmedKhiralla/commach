@@ -10,7 +10,7 @@ import type { StringKey } from "../lib/strings";
 interface Closure { from: string; to: string; name: string }
 interface Cal { weekend: number[]; closures: Closure[]; shift: "earlier" | "later"; kinds: ("calibration" | "pm")[] }
 interface Esc { accept_before_due_days: number; deviation_after_days: Record<string, number | null>; kinds: ("calibration" | "pm")[]; digest_hour: number }
-interface WS { tolerance: { calibration: Rule[]; pm: Rule[] }; due_soon_days: number; quarantine_on_fail: boolean; uncertainty_ratio_min: number; calendar: Cal; escalation: Esc }
+interface WS { tolerance: { calibration: Rule[]; pm: Rule[] }; due_soon_days: number; quarantine_on_fail: boolean; uncertainty_ratio_min: number; deviation_on_oot: string[]; calendar: Cal; escalation: Esc }
 
 const CRIT = ["critical", "major", "minor", "non_gmp"] as const;
 
@@ -195,6 +195,7 @@ export function WorkSettingsTab() {
     try {
       setData(await put<{ settings: WS }>("/api/settings/work", { calibration: s.tolerance.calibration, pm: s.tolerance.pm,
         due_soon_days: s.due_soon_days, quarantine_on_fail: s.quarantine_on_fail, uncertainty_ratio_min: s.uncertainty_ratio_min,
+        deviation_on_oot: s.deviation_on_oot,
         calendar: { ...s.calendar, closures: s.calendar.closures.filter((c) => c.from && c.name.trim()) }, escalation: s.escalation }));
       toast(t("list.saved"));
     } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
@@ -218,6 +219,19 @@ export function WorkSettingsTab() {
             onChange={(e) => set({ uncertainty_ratio_min: Number(e.target.value) || 4 })} /></label>
         <label className="row"><span className="grow">{t("ws.quarantine")}</span>
           <Switch checked={s.quarantine_on_fail} onChange={(v) => set({ quarantine_on_fail: v })} label={t("ws.quarantine")} /></label>
+        <div className="stack" style={{ gap: 6 }}>
+          <span>{t("ws.ootDev")}</span>
+          <div className="row wrap" style={{ gap: 14 }}>
+            {(["critical", "major", "minor", "non_gmp"] as const).map((c) => (
+              <label key={c} className="row small" style={{ gap: 6 }}>
+                <input type="checkbox" checked={(s.deviation_on_oot ?? []).includes(c)}
+                  onChange={(e) => set({ deviation_on_oot: e.target.checked ? [...(s.deviation_on_oot ?? []), c] : (s.deviation_on_oot ?? []).filter((x) => x !== c) })} />
+                {t(`crit.${c}` as StringKey)}
+              </label>
+            ))}
+          </div>
+          <span className="small muted">{t("ws.ootDev.help")}</span>
+        </div>
       </div></section>
       <div><Button variant="primary" busy={busy} onClick={save}>{t("common.save")}</Button></div>
     </div>

@@ -25,6 +25,9 @@ interface Impact extends ImpactRow {
   signature: { user_name: string; user_email: string; signed_at: string; statement: string; record_hash: string } | null;
   ai: { id: string; model: string; changed_fields: Record<string, unknown> | null; reviewed_by_name: string | null } | null;
   can_edit: boolean; can_approve: boolean;
+  risk_assessment: { id: string; number: string; version: number; criticality: string | null; severity: number | null; occurrence: number | null;
+    detectability: number | null; products: string | null } | null;
+  deviation: { id: string; number: string; status: "open" | "closed" } | null;
 }
 
 const RISK_TONE = { low: "ok", medium: "warn", high: "danger" } as const;
@@ -87,6 +90,7 @@ export function ImpactPage({ impactId }: { impactId: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [aiId, setAiId] = useState<string | null>(null);
+  const [raReview, setRaReview] = useState<string | null>(null);
   const [aiReason, setAiReason] = useState<string | null>(null);
   const [signing, setSigning] = useState(false);
   useEffect(() => {
@@ -108,7 +112,8 @@ export function ImpactPage({ impactId }: { impactId: string }) {
   const draft = async () => {
     setBusy("ai"); setErr(null);
     try {
-      const r = await post<{ suggestion: { id: string }; fields: Record<string, string | null>; risk_reason: string }>(`/api/impacts/${x.id}/ai-draft`);
+      const r = await post<{ suggestion: { id: string }; fields: Record<string, string | null>; risk_reason: string; risk_assessment_review: string | null }>(`/api/impacts/${x.id}/ai-draft`);
+      setRaReview(r.risk_assessment_review);
       setF((cur) => Object.fromEntries(FIELDS.map((k) => [k, r.fields[k] || cur[k]])) as Record<FieldKey, string>);
       if (r.fields.risk) setRisk(r.fields.risk);
       setAiId(r.suggestion.id); setAiReason(r.risk_reason || null); setDirty(true);
@@ -174,6 +179,20 @@ export function ImpactPage({ impactId }: { impactId: string }) {
           </div>
         </section>
         <aside className="stack">
+          <section className="panel">
+            <div className="panel-head"><h3>{t("ia.related")}</h3></div>
+            <div className="panel-body stack small">
+              {x.risk_assessment ? (
+                <div><Link to={`/calibration/risk/${x.risk_assessment.id}`} className="mono-id">{x.risk_assessment.number} v{x.risk_assessment.version}</Link>
+                  {" · "}{t("ia.raScores", { s: x.risk_assessment.severity ?? "–", o: x.risk_assessment.occurrence ?? "–", d: x.risk_assessment.detectability ?? "–" })}
+                  {x.risk_assessment.products && <div className="muted">{t("ra.products")}: {x.risk_assessment.products}</div>}</div>
+              ) : <div className="muted">{t("ia.noRa")} <Link to={`/assets/${x.asset.id}?tab=risk`}>{t("ra.assess")}</Link></div>}
+              {x.deviation && <div><Link to={`/deviations/${x.deviation.id}`} className="mono-id">{x.deviation.number}</Link>{" "}
+                <Badge tone={x.deviation.status === "open" ? "danger" : "ok"} dot>{t(`dev.status.${x.deviation.status}` as StringKey)}</Badge>
+                {x.deviation.status === "open" && x.status === "draft" && <div className="muted">{t("ia.devWaits")}</div>}</div>}
+              {raReview && <Notice tone="info"><strong>{t("ia.raReview")}</strong> {raReview}</Notice>}
+            </div>
+          </section>
           <section className="panel">
             <div className="panel-head"><h3>{t("ia.results")}</h3></div>
             <div className="table-wrap">

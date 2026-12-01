@@ -11,6 +11,7 @@ import type { StringKey } from "../lib/strings";
 interface Dev {
   id: string; number: string; title: string; description: string | null; status: "open" | "closed"; root_cause: string | null; actions: string | null;
   asset_id: string; asset_code: string; asset_name_en: string; site_code: string; task_id: string | null; task_number: string | null;
+  kind: "overdue" | "oot"; impact_id: string | null; impact_number: string | null; impact_status: "draft" | "approved" | null;
   task_kind: string | null; task_status: string | null; task_performed_date?: string | null; task_verdict?: string | null; created_at: string; closed_at: string | null; closed_by_name: string | null;
   can_edit?: boolean; can_close?: boolean; escalations?: { level: number; trigger: string; created_at: string; recipients: number }[];
   signature?: { user_name: string; user_email: string; signed_at: string; statement: string; record_hash: string } | null;
@@ -39,7 +40,7 @@ export function Deviations() {
               <tbody>{list.data.items.map((d) => (
                 <tr key={d.id}>
                   <td className="nowrap"><Link to={`/deviations/${d.id}`} className="mono-id cell-main">{d.number}</Link><div className="small subtle">{dateTime(d.created_at)}</div></td>
-                  <td>{d.title}</td>
+                  <td>{d.title} <Badge tone={d.kind === "oot" ? "danger" : "warn"}>{t(`dev.kind.${d.kind}` as StringKey)}</Badge></td>
                   <td><Link to={`/assets/${d.asset_id}`} className="mono-id">{d.asset_code}</Link><div className="small subtle">{d.site_code}</div></td>
                   <td>{d.task_id && <Link to={`/${d.task_kind === "pm" ? "maintenance" : "calibration"}/tasks/${d.task_id}`} className="mono-id">{d.task_number}</Link>}</td>
                   <td><Badge tone={d.status === "open" ? "danger" : "ok"} dot>{t(`dev.status.${d.status}` as StringKey)}</Badge></td>
@@ -65,6 +66,7 @@ export function DeviationPage({ id }: { id: string }) {
   useEffect(() => { if (d) { setF({ description: d.description ?? "", root_cause: d.root_cause ?? "", actions: d.actions ?? "" }); setDirty(false); } }, [d]);
   if (error) return <div className="panel"><LoadError error={error} onRetry={reload} /></div>;
   if (!d) return <div className="panel"><div className="panel-body"><div className="skeleton" style={{ width: "40%" }} /></div></div>;
+  const impactOpen = d.kind === "oot" && !!d.impact_id && d.impact_status !== "approved";
   const save = async () => {
     setBusy(true); setErr(null);
     try { setData(await patch<Dev>(`/api/deviations/${d.id}`, f)); toast(t("list.saved")); } catch (e) { setErr(errorText(e, t)); throw e; } finally { setBusy(false); }
@@ -82,7 +84,8 @@ export function DeviationPage({ id }: { id: string }) {
       <div className="page-head">
         <div className="titles">
           <div className="row" style={{ gap: 8 }}><span className="mono-id cm-code">{d.number}</span>
-            <Badge tone={d.status === "open" ? "danger" : "ok"} dot>{t(`dev.status.${d.status}` as StringKey)}</Badge></div>
+            <Badge tone={d.status === "open" ? "danger" : "ok"} dot>{t(`dev.status.${d.status}` as StringKey)}</Badge>
+            <Badge tone={d.kind === "oot" ? "danger" : "warn"}>{t(`dev.kind.${d.kind}` as StringKey)}</Badge></div>
           <h1>{d.title}</h1>
           <p className="small muted"><Link to={`/assets/${d.asset_id}`} className="mono-id">{d.asset_code}</Link> · {d.asset_name_en} · {d.site_code}
             {d.task_id && <> · <Link to={`/${d.task_kind === "pm" ? "maintenance" : "calibration"}/tasks/${d.task_id}`} className="mono-id">{d.task_number}</Link></>}
@@ -90,11 +93,17 @@ export function DeviationPage({ id }: { id: string }) {
         </div>
         <div className="actions row wrap">
           {d.can_edit && <Button icon={<LuSave />} busy={busy} disabled={!dirty} onClick={() => save().catch(() => {})}>{t("ia.save")}</Button>}
-          {d.can_close && <Button variant="primary" icon={<LuSignature />} onClick={() => setSigning(true)}>{t("dev.close")}</Button>}
+          {d.can_close && <Button variant="primary" icon={<LuSignature />} disabled={impactOpen} onClick={() => setSigning(true)}>{t("dev.close")}</Button>}
         </div>
       </div>
       {err && <Notice tone="danger">{err}</Notice>}
-      {d.status === "open" && d.task_status === "completed" && (
+      {d.kind === "oot" && d.impact_id && (
+        <Notice tone={d.status === "open" ? (impactOpen ? "warn" : "ok") : "info"}>
+          {t(impactOpen && d.status === "open" ? "dev.oot.waiting" : "dev.oot.ready", { ia: d.impact_number ?? "" })}{" "}
+          <Link to={`/calibration/impacts/${d.impact_id}`} className="mono-id">{d.impact_number}</Link>
+        </Notice>
+      )}
+      {d.kind === "overdue" && d.status === "open" && d.task_status === "completed" && (
         <Notice tone="ok">{t("dev.workDone", { task: d.task_number ?? "", date: d.task_performed_date ? day(d.task_performed_date) : "",
           verdict: d.task_verdict ? t(`${d.task_kind === "pm" ? "verdict.pm." : "verdict."}${d.task_verdict}` as StringKey) : "" })}</Notice>
       )}

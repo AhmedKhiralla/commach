@@ -61,6 +61,7 @@ interface Task extends TaskRow {
     suggestion: { start: string; end: string; date: string; hours_free: number; free_from: string; free_until: string } | null } | null;
   needs_acceptance: boolean; next_task?: { id: string; number: string; due_date: string } | null;
   impact_created?: { id: string; number: string } | null;
+  deviation_created?: { id: string; number: string } | null;
 }
 interface CertCheck { key: string; status: "ok" | "warn" | "fail"; values: Record<string, unknown> }
 interface CertOut {
@@ -269,7 +270,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
     const out = await post<Task>(`/api/tasks/${x.id}/complete`, { ...v, reason: v.reason || null, ai_suggestion_id: aiApplied });
     setData(out); setAi(null);
     toast(isPm ? t("pmt.signedDone", { name: me?.user.full_name ?? "" }) : t("task.signed", { name: me?.user.full_name ?? "" }));
-    if (out.impact_created) toast(t("task.impactNew", { number: out.impact_created.number }));
+    if (out.impact_created) toast(out.deviation_created ? t("task.impactDevNew", { number: out.impact_created.number, dev: out.deviation_created.number })
+      : t("task.impactNew", { number: out.impact_created.number }));
   };
 
   const name = nameOf(x.asset, lang);

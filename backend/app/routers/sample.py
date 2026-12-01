@@ -571,9 +571,9 @@ def load_calibration(call: Call, sid: str, ids: dict[str, str], vendors: dict[st
         ia_last[performed.year] += 1
         num = f"IA-{performed.year}-{ia_last[performed.year]:03d}"
         approved = verdict == "adjusted"
-        tx.x("INSERT INTO impact_assessments (tenant_id, site_id, asset_id, task_id, number, period_from, period_to, status, summary,"
+        ia_id = tx.val("INSERT INTO impact_assessments (tenant_id, site_id, asset_id, task_id, number, period_from, period_to, status, summary,"
              " scope, products, risk, actions, conclusion, approved_at, approved_by_name, source)"
-             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'demo')",
+             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'demo') RETURNING id",
              tid, sid, aid, task_id, num, prev, performed, "approved" if approved else "draft",
              f"{x['code']} ({x['en']}) was found out of tolerance at the second calibration point during {num.replace('IA', 'calibration')}.",
              "Stability chamber SC-02 humidity control and the samples stored in it." if approved else
@@ -586,6 +586,14 @@ def load_calibration(call: Call, sid: str, ids: dict[str, str], vendors: dict[st
              "No impact on stability data: the sensor drift stayed inside the protocol limits." if approved else None,
              dt.datetime.combine(performed + dt.timedelta(days=3), dt.time(11, 0)) if approved else None,
              "QA approver (demo)" if approved else None)
+        if not approved:   # the open out-of-tolerance result also has its deviation, waiting for the impact assessment
+            tx.x("INSERT INTO deviations (tenant_id, site_id, asset_id, task_id, number, title, description, kind, impact_id, source)"
+                 " VALUES (%s, %s, %s, %s, cm_next_number(%s, 'DEV', 3), %s, %s, 'oot', %s, 'demo')", tid, sid, aid, task_id, tid,
+                 f"Out of tolerance: {x['code']} calibration {performed:%d %b %Y}",
+                 f"Calibration of {x['code']} ({x['en']}) performed {performed:%d %b %Y} failed (out of tolerance, not adjusted)."
+                 f" Impact assessment {num} covers the results since {prev:%d %b %Y}." if prev else
+                 f"Calibration of {x['code']} ({x['en']}) performed {performed:%d %b %Y} failed (out of tolerance, not adjusted).",
+                 ia_id)
     for year, n in ia_last.items():
         tx.x("INSERT INTO counters (tenant_id, key, value) VALUES (%s, %s, %s)"
              " ON CONFLICT (tenant_id, key) DO UPDATE SET value = greatest(counters.value, EXCLUDED.value)", tid, f"IA-{year}", n)

@@ -466,8 +466,9 @@ def do_handover(call: Call):
 DEV_SQL = """
 SELECT d.*, a.code AS asset_code, a.name_en AS asset_name_en, a.name_ar AS asset_name_ar, s.code AS site_code,
        t.number AS task_number, t.kind AS task_kind, t.status AS task_status, t.performed_date AS task_performed_date,
-       t.verdict AS task_verdict
+       t.verdict AS task_verdict, i.number AS impact_number, i.status AS impact_status
   FROM deviations d JOIN assets a ON a.id = d.asset_id JOIN sites s ON s.id = d.site_id LEFT JOIN tasks t ON t.id = d.task_id
+  LEFT JOIN impact_assessments i ON i.id = d.impact_id
 """
 
 
@@ -525,6 +526,9 @@ def close_deviation(call: Call):
         raise ApiError(403, "forbidden", "A QA approver of the site closes deviations.")
     if not d["root_cause"] or not d["actions"]:
         raise ApiError(422, "incomplete", "Record the root cause and the actions before closing.", extra={"problems": ["root_cause", "actions"]})
+    if d["kind"] == "oot" and d["impact_id"] and d["impact_status"] != "approved":
+        raise ApiError(409, "impact_open", f"Approve impact assessment {d['impact_number']} before closing this deviation.",
+                       extra={"problems": ["impact"]})
     b: SignIn = call.body
     signer = esign.verify_signer(call, b.email, b.password, entity="deviation", record_id=str(d["id"]), label=d["number"],
                                  meaning="deviation_closed")
