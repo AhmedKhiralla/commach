@@ -1981,4 +1981,5 @@ a.cm-tree-name:hover { color: var(--brand); text-decoration: underline; }
 .cm-qg-pf button { min-width: 70px; }
 .cm-qp-param { border: 1px solid var(--line); border-radius: var(--r-md, 10px); padding: 10px 12px; display: grid; gap: 8px; }
 .cm-qp-grades { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; }
-.cm-qg-table .cm-loc { text-align: start; }
+.cm-qg-table input.cell-input.cm-loc { text-align: start; }
+.cm-chip-x { border: 0; background: none; padding: 0 0 0 4px; cursor: pointer; color: inherit; display: inline-flex; }

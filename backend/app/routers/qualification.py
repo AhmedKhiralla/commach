@@ -23,7 +23,7 @@ def _can_edit(call: Call) -> bool:
 
 # ================================================================== room data
 ROOM_FIELDS = ("iso_class_rest", "iso_class_op", "area_m2", "volume_m3", "unidirectional", "design_ach", "design_dp_pa",
-               "dp_min", "dp_max", "dp_reference", "temp_low", "temp_high", "rh_low", "rh_high", "served_by", "notes")
+               "dp_min", "dp_max", "dp_reference", "alt_code", "temp_low", "temp_high", "rh_low", "rh_high", "served_by", "notes")
 
 
 def _room(call: Call, lid: str) -> dict:
@@ -63,6 +63,7 @@ class RoomIn(BaseModel):
     dp_min: float | None = Field(default=None, ge=-500, le=500)
     dp_max: float | None = Field(default=None, ge=-500, le=500)
     dp_reference: str | None = Field(default=None, max_length=100)
+    alt_code: str | None = Field(default=None, max_length=60)
     temp_low: float | None = Field(default=None, ge=-80, le=200)
     temp_high: float | None = Field(default=None, ge=-80, le=200)
     rh_low: float | None = Field(default=None, ge=0, le=100)
@@ -96,7 +97,7 @@ def put_room(call: Call):
     if b.grade is not None and b.grade != loc["cleanroom_grade"]:
         call.tx.x("UPDATE locations SET cleanroom_grade = %s WHERE id = %s", b.grade, loc["id"])
     vals = b.model_dump(include=set(ROOM_FIELDS))
-    vals["dp_reference"], vals["notes"] = clean(vals["dp_reference"]), clean(vals["notes"])
+    vals["dp_reference"], vals["notes"], vals["alt_code"] = clean(vals["dp_reference"]), clean(vals["notes"]), clean(vals["alt_code"])
     cols = ", ".join(ROOM_FIELDS)
     call.tx.x(f"INSERT INTO room_specs (location_id, tenant_id, {cols}) VALUES (%s, %s, {', '.join(['%s'] * len(ROOM_FIELDS))})"
               f" ON CONFLICT (location_id) DO UPDATE SET " + ", ".join(f"{c} = EXCLUDED.{c}" for c in ROOM_FIELDS),
@@ -111,7 +112,7 @@ def list_rooms(call: Call):
     sites = visible_site_ids(call)
     rows = call.tx.q(
         "SELECT l.id, l.code, l.name_en, l.name_ar, l.cleanroom_grade AS grade, l.site_id, s.code AS site_code, rs.area_m2,"
-        " rs.unidirectional, rs.design_ach, rs.design_dp_pa, rs.dp_min, rs.dp_max, rs.temp_low, rs.temp_high, rs.rh_low, rs.rh_high, rs.served_by,"
+        " rs.unidirectional, rs.design_ach, rs.design_dp_pa, rs.dp_min, rs.dp_max, rs.alt_code, rs.temp_low, rs.temp_high, rs.rh_low, rs.rh_high, rs.served_by,"
         " a.code AS served_code, (SELECT count(*) FROM assets f JOIN asset_classes c ON c.id = f.class_id"
         "  WHERE f.location_id = l.id AND f.parent_id IS NULL AND c.qual_role = 'filter' AND f.status NOT IN ('retired', 'disposed', 'transferred')) AS filters"
         " FROM locations l JOIN sites s ON s.id = l.site_id LEFT JOIN room_specs rs ON rs.location_id = l.id"
@@ -362,6 +363,7 @@ class BlockIn(BaseModel):
 class QualResultsIn(BaseModel):
     blocks: list[BlockIn] = Field(max_length=1000)
     source: Literal["manual", "ai"] = "manual"
+    ai_suggestion_id: str | None = None
 
 
 def save_blocks(call: Call, task: dict, blocks: list[dict], source: str = "manual") -> None:
@@ -398,7 +400,43 @@ def put_qual_results(call: Call):
         raise bad("kind", "This is not a qualification task.")
     _require_editable(call, t)
     save_blocks(call, t, [b.model_dump() for b in call.body.blocks], call.body.source)
+    if call.body.ai_suggestion_id:
+        from ..ai_tasks import accept_suggestion
+        final = {f"{r['test']}|{r['subject_code']}|{r['seq']}|{k}": v
+                 for r in call.tx.q("SELECT q.seq, q.vals, t.code AS test, coalesce(a.code, l.code) AS subject_code FROM qual_results q"
+                                    " JOIN qual_tests t ON t.id = q.test_id LEFT JOIN assets a ON a.id = q.asset_id"
+                                    " LEFT JOIN locations l ON l.id = q.room_id WHERE q.task_id = %s", t["id"])
+                 for k, v in (r["vals"] or {}).items()}
+        accept_suggestion(call, call.body.ai_suggestion_id, "task", str(t["id"]), final)
+        call.tx.x("UPDATE tasks SET ai_suggestion_id = %s::uuid WHERE id = %s", call.body.ai_suggestion_id, t["id"])
     return task_detail(call, str(t["id"]))
+
+
+class ReportIn(BaseModel):
+    file_ids: list[str] = Field(min_length=1, max_length=20)
+    first_page: int = Field(default=1, ge=1, le=500)
+    last_page: int = Field(default=40, ge=1, le=500)
+
+
+@endpoint(auth="tenant_user", body=ReportIn)
+def read_report(call: Call):
+    """AI: read the contractor's report pages into grid blocks (nothing is saved)."""
+    from ..ai_tasks import run_qual_report
+    from .files import read_bytes
+    from .work import _require_editable, _task, task_detail
+    t = _task(call, call.path["task_id"])
+    if t["kind"] != "qualification":
+        raise bad("kind", "This is not a qualification task.")
+    _require_editable(call, t)
+    b: ReportIn = call.body
+    if b.last_page < b.first_page or b.last_page - b.first_page > 59:
+        raise bad("last_page", "Choose up to 60 pages at a time.")
+    files = [read_bytes(call, fid) for fid in b.file_ids]
+    for f, _ in files:
+        if not (f["mime"] == "application/pdf" or f["mime"].startswith("image/")):
+            raise bad("file_ids", f"{f['filename']}: read a PDF or photos of the report.")
+    task = task_detail(call, str(t["id"]))
+    return run_qual_report(call, task, files, b.first_page, b.last_page)
 
 
 def signed_results(call: Call, task: dict) -> list[dict]:

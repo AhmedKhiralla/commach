@@ -173,6 +173,15 @@ class FakeAI:
                 nums = _re.findall(r"CAL-\d{4}-\d{4}", text)
                 content = {"answer": f"The last calibration was **{nums[0] if nums else 'none'}**.",
                            "refs": [{"type": "task", "code": nums[0] if nums else ""}, {"type": "asset", "code": "THG-110"}]}
+        elif "requalification report" in text:
+            content = {"report_no": "RQ-DEMO-01", "notes": "Page 2 is the particle counter certificate.",
+                       "pages": [{"page": 1, "kind": "results", "title": "Rooms temperature and relative humidity", "instrument": "T-55"}],
+                       "entries": [{"test": "RM-TEMP", "subject": "R-105", "printed": "Coating room 01XX105", "location": f"P{i}",
+                                    "values": {"t": v}, "contractor_result": "Yes"} for i, v in enumerate([21.4, 21.6, 22.0, 26.1, 21.9], 1)]
+                       + [{"test": "RM-RH", "subject": "R-105", "printed": "Coating room", "location": "P1", "values": {"rh": "50.4"}},
+                          {"test": "RM-DP", "subject": "R-106", "printed": "Capsule filling", "location": "Corridor B1-CT", "values": {"dp": 7}},
+                          {"test": "RM-TEMP", "subject": None, "printed": "Production MGT II 01XX129", "location": "P1", "values": {"t": 20.4}},
+                          {"test": "NOPE", "subject": "R-105", "printed": "?", "values": {"x": 1}}]}
         elif "instrument risk assessment" in text:
             content = {"measures": "Temperature and humidity of the finished goods store.", "use_area": "environment",
                        "products": "[products stored in the warehouse]", "failure_effect": "Storage outside label conditions not seen.",

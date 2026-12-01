@@ -1,6 +1,6 @@
 // One calibration task: accept, send to the vendor, record readings and standards, read the certificate with AI,
 // complete and sign, review (four eyes), cancel.
-import { QualGrid, toBody as qualBody, toEdit as qualEdit, validGrid, type EditState, type QGrid } from "../components/QualGrid";
+import { QualGrid, ReportDialog, applyReport, toBody as qualBody, toEdit as qualEdit, validGrid, type EditState, type QGrid } from "../components/QualGrid";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   LuArrowLeft, LuCalendarClock, LuCheck, LuCircleCheck, LuCircleX, LuFileText, LuHandshake, LuPlus, LuSave, LuSignature, LuSparkles,
@@ -159,6 +159,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
   const [preview, setPreview] = useState<string | null>(null);
   const [qedit, setQedit] = useState<EditState>({});
   const [qdirty, setQdirty] = useState(false);
+  const [qai, setQai] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const [dialog, setDialog] = useState<null | "complete" | "send" | "review" | "cancel" | "reschedule" | "reschedule-pp">(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -213,7 +215,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
     setSaving(true); setErr(null);
     try {
       let out = await put<Task>(`/api/tasks/${x.id}/results`, body());
-      if (isQ && x.qual && qdirty) out = await put<Task>(`/api/tasks/${x.id}/qual-results`, qualBody(x.qual, qedit));
+      if (isQ && x.qual && qdirty) out = await put<Task>(`/api/tasks/${x.id}/qual-results`, { ...qualBody(x.qual, qedit), ...(qai ? { source: "ai", ai_suggestion_id: qai } : {}) });
+      setQai(null);
       setData(out); if (!quiet) toast(t("task.saved")); return out;
     }
     catch (e) { setErr(errorText(e, t)); throw e; }
@@ -344,6 +347,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
           {x.perms.accept && <Button variant="primary" icon={<LuHandshake />} busy={busy === "accept"}
             onClick={() => act("accept", () => post<Task>(`/api/tasks/${x.id}/accept`))}>{t("task.accept")}</Button>}
           {x.perms.send && x.status !== "at_vendor" && <Button icon={<LuTruck />} onClick={() => setDialog("send")}>{t("task.send")}</Button>}
+          {edit && isQ && me?.tenant?.ai.certificate && <Button icon={<LuSparkles />} onClick={() => setReading(true)}>{t("qr.button")}</Button>}
           {edit && x.perms.ai && me?.tenant?.ai.certificate && (
             <Button icon={<LuSparkles />} busy={busy === "ai"} onClick={readCert}>{busy === "ai" ? t("task.readingCert") : t("task.readCert")}</Button>
           )}
@@ -430,7 +434,10 @@ export function TaskPage({ taskId }: { taskId: string }) {
 
           {isQ && x.qual ? <>
             {qdirty && <Notice>{t("qg.unsaved")}</Notice>}
+            {qai && <Notice><LuSparkles aria-hidden /> {t("qr.applied")}</Notice>}
             <QualGrid grid={x.qual} edit={edit} value={qedit} onChange={(e) => { setQedit(e); setQdirty(true); }} />
+            {reading && <ReportDialog taskId={x.id} grid={x.qual} report={cert ? { id: cert.id, filename: cert.filename } : null} onClose={() => setReading(false)}
+              onRead={(r) => { setQedit(applyReport(qedit, r)); setQai(r.suggestion.id); setQdirty(true); setReading(false); toast(t("qr.applied")); }} />}
           </> : isPm ? <>
             <PmChecklist rows={rows} edit={edit} template={x.template} onChange={(r) => { setRows(r); setDirty(true); }} />
             <PmParts parts={parts} edit={edit} suggested={x.template?.spare_parts ?? []} onChange={(p) => { setParts(p); setDirty(true); }} />

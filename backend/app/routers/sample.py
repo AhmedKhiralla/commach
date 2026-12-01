@@ -1130,9 +1130,9 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
             continue
         tx.x("UPDATE locations SET cleanroom_grade = %s WHERE id = %s", grade, locs[room]["id"])
         tx.x("INSERT INTO room_specs (location_id, tenant_id, area_m2, volume_m3, design_ach, design_dp_pa, dp_min, dp_max, dp_reference,"
-             " temp_low, temp_high, rh_low, rh_high, served_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 18, 25, 30, 65, %s)"
+             " temp_low, temp_high, rh_low, rh_high, served_by, alt_code) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 18, 25, 30, 65, %s, %s)"
              " ON CONFLICT (location_id) DO NOTHING",
-             locs[room]["id"], tid, area, round(area * 3.2, 1), ach, dp, dmin, dmax, ref, assets[ahu]["id"])
+             locs[room]["id"], tid, area, round(area * 3.2, 1), ach, dp, dmin, dmax, ref, assets[ahu]["id"], f"OCT-B1-{room[2:]}")
     # protocols, approved
     protos = {}
     for p in qual.LIBRARY:
@@ -1225,6 +1225,21 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
         counters[int(yr)] = max(counters.get(int(yr), _last_number(tx, "QL", int(yr))), int(nn))
         n_tasks += 1
         if fill_open:
+            rep = io.BytesIO()
+            c = _canvas.Canvas(rep, pagesize=A4)
+            c.setFont("Helvetica-Bold", 13)
+            c.drawString(60, 790, f"Performance requalification – {code} – results data sheets (DEMO)")
+            c.setFont("Helvetica", 10)
+            c.drawString(60, 772, "CleanAir Validation Services (demo) · not a real report")
+            c.drawString(60, 740, "Air volumes, filter integrity, air changes, pressure differences, particle classification,")
+            c.drawString(60, 724, "recovery, temperature and humidity of the rooms served. Results are entered in ComMach.")
+            c.showPage()
+            c.save()
+            try:
+                rep_id = str(save_upload(call, rep.getvalue(), f"Requalification-report-{code}-demo.pdf", "certificate")["id"])
+            except ApiError:
+                rep_id = None
+            tx.x("UPDATE tasks SET certificate_file_id = %s WHERE id = %s", rep_id, t["id"])
             tx.x("UPDATE tasks SET status = 'in_progress', accepted_at = now() - interval '6 days', accepted_by_name = 'Engineering supervisor (demo)',"
                  " performed_date = %s, performed_by_name = 'CleanAir Validation Services (demo)', certificate_no = %s WHERE id = %s",
                  today - dt.timedelta(days=2), f"CAS-RQ-{today.year}-{200 + n_sched:03d}", t["id"])

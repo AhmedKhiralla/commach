@@ -873,3 +873,139 @@ def run_risk(call: Call, ra: dict) -> dict:
     result = {"fields": f, "reviewer_notes": notes, "proposal": proposal}
     s = store_suggestion(call, "risk", p, out["model"], result, input_sha=hashlib.sha256(context.encode()).hexdigest())
     return {"suggestion": s, **result}
+
+
+# ------------------------------------------------------------------ requalification reports
+PROMPTS["qual_report"] = "qual-report-v1"
+
+QUAL_REPORT_PROMPT = """You read pages of a contractor's requalification report (HVAC, cleanroom, LAF, compressed air, gases,
+pure steam or temperature mapping) and copy the measured results into a requalification record.
+
+The record has these tests (code: name [level] parameters key=name (unit)):
+{tests}
+
+and these subjects (our code: name, level, grade):
+{subjects}
+
+For every results table on these pages, return one entry per measured location:
+- "test": the code of the test above that the table reports (match by meaning: "temperature and relative humidity"
+  gives RM-TEMP and RM-RH entries; "non-viable particulate classification, at rest / in operation" gives the at-rest or
+  in-operation particle test; "pressure difference" gives the pressure test; "HEPA filter integrity / leak test" the
+  filter test; "air change rate / airflow volume" the air-change test; "recovery" the recovery test).
+- "subject": our subject code the row belongs to, matching the printed room or equipment name or code (codes in the
+  report may differ from ours: match by name when the code does not match; null if no subject fits).
+- "printed": the room or equipment name and code exactly as printed.
+- "location": the point label (P1, Location 2, L3, the adjacent room for a pressure difference, the filter ID ...).
+- "values": {{parameter key: number}} using the parameter keys above, in the units above (convert if the report uses
+  other units). Use the individual readings of each point, never the average row or column.
+- "outcome": "pass" or "fail" for tests without values (e.g. smoke study), else null.
+- "contractor_result": the pass/fail or comply/does-not-comply the report states for that row, or null.
+For a pressure difference between two rooms, the entry belongs to the higher-pressure room and "location" names the
+lower-pressure room.
+Ignore cover pages, procedures, the test instruments' calibration data and signatures.
+
+Return JSON: {{"pages": [{{"page": n, "kind": "results" | "other", "title": "datasheet title", "instrument": "serial or null",
+"date": "YYYY-MM-DD or null"}}], "entries": [...], "report_no": "document number or null", "notes": "anything the reviewer
+should check"}}"""
+
+
+def _report_images(f: dict, data: bytes, first: int, last: int) -> list[tuple[int, object]]:
+    from PIL import Image, ImageOps
+    if f["mime"] == "application/pdf":
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(io.BytesIO(data))
+        out = []
+        for i in range(max(0, first - 1), min(len(pdf), last)):
+            img = pdf[i].render(scale=2).to_pil().convert("RGB")
+            img.thumbnail((1700, 2300))
+            out.append((i + 1, img))
+        return out
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    img.thumbnail((1800, 2400))
+    return [(1, img)]
+
+
+def run_qual_report(call: Call, task: dict, files: list[tuple[dict, bytes]], first: int = 1, last: int = 40) -> dict:
+    """Read contractor report pages (PDF pages or photos), two pages per AI call, and turn the result tables into grid
+    blocks. Nothing is saved: the person applies the result to the grid, checks it and saves."""
+    from concurrent.futures import ThreadPoolExecutor
+    p = provider_for(call, "ai_certificate")
+    g = task["qual"]
+    tests = {t["code"]: t for t in g["tests"]}
+    subs = {s["code"]: s for s in g["subjects"]}
+    applicable = {(b["test_id"], b["subject"]) for b in g["blocks"]}
+    tests_txt = "\n".join(f"{t['code']}: {t['name']} [{t['level']}{', ' + t['state'] if t['state'] else ''}] "
+                          + (", ".join(f"{q['key']}={q['name']} ({q['unit'] or ''})" for q in t["parameters"]) or t["result_type"])
+                          for t in g["tests"])
+    subs_txt = "\n".join(f"{s['code']}: {s['name_en']}, {s['role']}{', grade ' + s['grade'] if s.get('grade') and s['grade'] != 'none' else ''}"
+                         + (f" (code in the contractor's report: {(s.get('room') or {}).get('alt_code')})" if (s.get('room') or {}).get('alt_code') else "")
+                         for s in g["subjects"])
+    prompt = QUAL_REPORT_PROMPT.format(tests=tests_txt[:6000], subjects=subs_txt[:6000])
+    pages: list[tuple[int, object]] = []
+    try:
+        for f, data in files:
+            pages += _report_images(f, data, first, last) if f["mime"] == "application/pdf" else \
+                [(len(pages) + 1, _report_images(f, data, 1, 1)[0][1])]
+    except Exception:
+        raise ApiError(422, "bad_file", "This report could not be opened.")
+    if not pages:
+        raise ApiError(422, "no_pages", "No pages in the chosen range.")
+    batches = [pages[i:i + 2] for i in range(0, len(pages), 2)]
+
+    def read(batch):
+        content = [{"type": "text", "text": prompt + f"\n\nThe pages below are report pages {', '.join(str(n) for n, _ in batch)}."}]
+        content += [{"type": "image_url", "image_url": {"url": ai.img_data_url(img)}} for _, img in batch]
+        return ai.chat(p, p.vision_model, [{"role": "user", "content": content}], max_tokens=6000, timeout=170)
+    try:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            outs = list(ex.map(read, batches))
+    except ai.AIUnavailable as e:
+        raise ApiError(502, "ai_failed", f"The AI could not read the report: {e}")
+    model, entries, page_info, notes, report_no = None, [], [], [], None
+    for out in outs:
+        record_usage(call, out.get("usage"))
+        model = out["model"]
+        d = out["data"] if isinstance(out["data"], dict) else {}
+        entries += [e for e in (d.get("entries") or []) if isinstance(e, dict)]
+        page_info += [x for x in (d.get("pages") or []) if isinstance(x, dict)]
+        if d.get("notes"):
+            notes.append(str(d["notes"])[:500])
+        report_no = report_no or (str(d.get("report_no"))[:80] if d.get("report_no") else None)
+    # entries -> blocks
+    blocks: dict[tuple[str, str], list[dict]] = {}
+    unmatched, disagree = [], []
+    for e in entries:
+        t = tests.get(str(e.get("test") or "").strip().upper()) or tests.get(str(e.get("test") or "").strip())
+        s = subs.get(str(e.get("subject") or "").strip())
+        if not t or not s or (str(t["id"]), s["key"]) not in applicable:
+            unmatched.append({"test": e.get("test"), "printed": str(e.get("printed") or "")[:120], "location": str(e.get("location") or "")[:60]})
+            continue
+        keys = {q["key"] for q in t["parameters"]}
+        vals = {k: _num(v) for k, v in (e.get("values") or {}).items() if k in keys and _num(v) is not None} \
+            if isinstance(e.get("values"), dict) else {}
+        outcome = e.get("outcome") if e.get("outcome") in ("pass", "fail") else None
+        if not vals and not outcome:
+            continue
+        rows = blocks.setdefault((str(t["id"]), s["key"]), [])
+        rows.append({"seq": len(rows) + 1, "location": str(e.get("location") or "")[:100] or None, "vals": vals, "outcome": outcome,
+                     "file_id": None, "notes": None, "contractor_result": e.get("contractor_result"), "printed": e.get("printed")})
+    # where ComMach and the contractor judge a row differently
+    from . import qual
+    sub_by_key = {s["key"]: s for s in g["subjects"]}
+    test_by_id = {str(t["id"]): t for t in g["tests"]}
+    for (tid_, skey), rows in blocks.items():
+        t, s = test_by_id[tid_], sub_by_key[skey]
+        for r in rows:
+            mine = qual.evaluate_row(t, s, r)["status"]
+            theirs = str(r.get("contractor_result") or "").lower()
+            theirs = "pass" if theirs in ("pass", "yes", "comply", "complies", "ok") else "fail" if theirs in ("fail", "no", "does not comply", "not ok") else None
+            if theirs and mine in ("pass", "fail") and theirs != mine:
+                disagree.append({"test": t["code"], "subject": s["code"], "location": r["location"], "commach": mine, "report": theirs})
+    result = {"blocks": [{"test_id": k[0], "subject": k[1], "rows": v} for k, v in blocks.items()],
+              "unmatched": unmatched[:200], "disagree": disagree[:100], "pages": page_info, "report_no": report_no,
+              "notes": " ".join(notes)[:2000], "pages_read": len(pages),
+              "fields": {f"{test_by_id[k[0]]['code']}|{sub_by_key[k[1]]['code']}|{r['seq']}|{q}": v
+                         for k, rows in blocks.items() for r in rows for q, v in r["vals"].items()}}
+    s = store_suggestion(call, "qual_report", p, model or p.vision_model, result,
+                         file_id=str(files[0][0]["id"]), input_sha=files[0][0].get("sha256"))
+    return {"suggestion": s, **{k: v for k, v in result.items() if k != "fields"}}

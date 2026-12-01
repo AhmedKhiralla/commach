@@ -3,8 +3,8 @@
 // the server evaluation (location counts, evidence, verdict) is shown after saving.
 import { useRef, useState } from "react";
 import { LuCheck, LuFan, LuFilm, LuPaperclip, LuPlus, LuTrash2, LuX } from "react-icons/lu";
-import { Badge, Button, Notice, useToast, errorText } from "./ui";
-import { upload } from "../lib/api";
+import { Badge, Button, Notice, Sheet, useToast, errorText } from "./ui";
+import { post, upload } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { StringKey } from "../lib/strings";
 
@@ -214,5 +214,87 @@ export function QualGrid({ grid, edit, value, onChange }: { grid: QGrid; edit: b
         );
       })}
     </section>
+  );
+}
+
+// ------------------------------------------------------------------ AI reading of the contractor's report
+export interface ReportOut { suggestion: { id: string }; blocks: { test_id: string; subject: string; rows: QRow[] }[];
+  unmatched: { test: string | null; printed: string; location: string }[]; disagree: { test: string; subject: string; location: string | null; commach: string; report: string }[];
+  pages: { page: number; kind: string; title?: string | null }[]; report_no: string | null; notes: string; pages_read: number }
+
+/** Put the AI's blocks into the editable grid (replacing those blocks' rows). */
+export function applyReport(e: EditState, r: ReportOut): EditState {
+  const out = { ...e };
+  for (const b of r.blocks) {
+    out[bkey(b)] = b.rows.map((x, i) => ({ seq: i + 1, location: x.location ?? "", outcome: x.outcome, file_id: null, filename: null, notes: "",
+      vals: Object.fromEntries(Object.entries(x.vals ?? {}).map(([k, v]) => [k, v === null || v === undefined ? "" : String(v)])) }));
+  }
+  return out;
+}
+
+export function ReportDialog({ taskId, report, grid, onClose, onRead }: { taskId: string; report: { id: string; filename: string } | null; grid: QGrid;
+  onClose: () => void; onRead: (r: ReportOut) => void }) {
+  const { t } = useI18n();
+  const [files, setFiles] = useState<{ id: string; filename: string }[]>(report ? [report] : []);
+  const [first, setFirst] = useState("1");
+  const [last, setLast] = useState("40");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [out, setOut] = useState<ReportOut | null>(null);
+  const ref = useRef<HTMLInputElement>(null);
+  const tests = Object.fromEntries(grid.tests.map((x) => [x.id, x]));
+  const subs = Object.fromEntries(grid.subjects.map((x) => [x.key, x]));
+  const add = async (list: FileList) => {
+    setBusy("upload"); setErr(null);
+    try {
+      const got: { id: string; filename: string }[] = [];
+      for (const f of Array.from(list)) got.push(await upload<{ id: string; filename: string }>(f, f.name, "certificate"));
+      setFiles((x) => [...x, ...got]);
+    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(null); }
+  };
+  const read = async () => {
+    setBusy("read"); setErr(null);
+    try {
+      setOut(await post<ReportOut>(`/api/tasks/${taskId}/qual-report`, { file_ids: files.map((f) => f.id), first_page: Number(first) || 1, last_page: Number(last) || 40 }));
+    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(null); }
+  };
+  const values = out ? out.blocks.reduce((n, b) => n + b.rows.length, 0) : 0;
+  return (
+    <Sheet wide title={t("qr.title")} lead={t("qr.lead")} onClose={onClose}
+      footer={<><Button onClick={onClose}>{t("common.cancel")}</Button>
+        <Button variant="primary" disabled={!out || !out.blocks.length} onClick={() => out && onRead(out)}>{t("qr.apply")}</Button></>}>
+        <div className="stack">
+          {err && <Notice tone="danger">{err}</Notice>}
+          <div className="row wrap" style={{ gap: 6 }}>
+            {files.map((f) => <span key={f.id} className="file-chip"><LuPaperclip aria-hidden />{f.filename}
+              <button type="button" className="cm-chip-x" aria-label={t("common.delete")} onClick={() => setFiles(files.filter((x) => x.id !== f.id))}><LuX /></button></span>)}
+            <Button size="sm" icon={<LuPlus />} busy={busy === "upload"} onClick={() => ref.current?.click()}>{t("qr.add")}</Button>
+            <input ref={ref} type="file" hidden multiple accept="application/pdf,image/*" onChange={(e) => { if (e.target.files?.length) add(e.target.files); e.target.value = ""; }} />
+          </div>
+          <div className="row wrap" style={{ gap: 8, alignItems: "flex-end" }}>
+            <label className="field" style={{ maxWidth: 120 }}><span className="field-label">{t("qr.first")}</span>
+              <input className="input" inputMode="numeric" value={first} onChange={(e) => setFirst(e.target.value)} /></label>
+            <label className="field" style={{ maxWidth: 120 }}><span className="field-label">{t("qr.last")}</span>
+              <input className="input" inputMode="numeric" value={last} onChange={(e) => setLast(e.target.value)} /></label>
+            <span className="small muted grow">{t("qr.pagesHint")}</span>
+            <Button variant="primary" busy={busy === "read"} disabled={!files.length} onClick={read}>{busy === "read" ? t("qr.reading") : t("qr.read")}</Button>
+          </div>
+          {out && <>
+            <Notice tone={values ? "ok" : "warn"}>{t("qr.summary", { values, blocks: out.blocks.length, pages: out.pages_read })}{out.report_no ? ` · ${out.report_no}` : ""}</Notice>
+            {out.disagree.length > 0 && <Notice tone="danger"><strong>{t("qr.disagree")}</strong>
+              <ul className="cm-man-warn">{out.disagree.map((d, i) => <li key={i}>{d.subject} · {d.test}{d.location ? ` · ${d.location}` : ""}: {t("qr.disagreeLine", {
+                commach: t(`qg.st.${d.commach}` as StringKey), report: t(`qg.st.${d.report}` as StringKey) })}</li>)}</ul></Notice>}
+            {out.unmatched.length > 0 && <Notice tone="warn"><strong>{t("qr.unmatched", { n: out.unmatched.length })}</strong>
+              <ul className="cm-man-warn">{out.unmatched.slice(0, 30).map((u, i) => <li key={i}>{u.printed || "?"}{u.test ? ` · ${u.test}` : ""}{u.location ? ` · ${u.location}` : ""}</li>)}</ul>
+              <div className="small">{t("qr.unmatchedHint")}</div></Notice>}
+            {out.notes && <p className="small muted">{out.notes}</p>}
+            <div className="table-wrap"><table className="table">
+              <thead><tr><th>{t("qp.col.test")}</th><th>{t("rm.col.room")}</th><th className="num">{t("qr.rows")}</th></tr></thead>
+              <tbody>{out.blocks.map((b) => <tr key={bkey(b)}><td className="small">{tests[b.test_id]?.code} · {tests[b.test_id]?.name}</td>
+                <td className="mono-id small">{subs[b.subject]?.code}</td><td className="num">{b.rows.length}</td></tr>)}</tbody>
+            </table></div>
+          </>}
+        </div>
+    </Sheet>
   );
 }

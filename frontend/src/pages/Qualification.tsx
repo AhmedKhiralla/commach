@@ -352,7 +352,7 @@ function RoomEditor({ room, systems, onClose, onSaved }: { room: RoomRow; system
     const s = full.data.spec;
     const str = (k: string) => (s[k] == null ? "" : String(s[k]));
     setV({ grade: full.data.location.cleanroom_grade ?? "none", area_m2: str("area_m2"), volume_m3: str("volume_m3"), unidirectional: !!s.unidirectional,
-      design_ach: str("design_ach"), design_dp_pa: str("design_dp_pa"), dp_min: str("dp_min"), dp_max: str("dp_max"), dp_reference: str("dp_reference"), temp_low: str("temp_low"), temp_high: str("temp_high"),
+      design_ach: str("design_ach"), design_dp_pa: str("design_dp_pa"), dp_min: str("dp_min"), dp_max: str("dp_max"), alt_code: str("alt_code"), dp_reference: str("dp_reference"), temp_low: str("temp_low"), temp_high: str("temp_high"),
       rh_low: str("rh_low"), rh_high: str("rh_high"), served_by: str("served_by"), iso_class_rest: str("iso_class_rest"), iso_class_op: str("iso_class_op"), reason: "" });
   }, [full.data]);
   if (!v) return null;
@@ -363,7 +363,7 @@ function RoomEditor({ room, systems, onClose, onSaved }: { room: RoomRow; system
     setBusy(true); setErr(null);
     try {
       await put(`/api/locations/${room.id}/room`, { grade: v.grade, area_m2: n("area_m2"), volume_m3: n("volume_m3"), unidirectional: v.unidirectional,
-        design_ach: n("design_ach"), design_dp_pa: n("design_dp_pa"), dp_min: n("dp_min"), dp_max: n("dp_max"), dp_reference: String(v.dp_reference).trim() || null, temp_low: n("temp_low"),
+        design_ach: n("design_ach"), design_dp_pa: n("design_dp_pa"), dp_min: n("dp_min"), dp_max: n("dp_max"), alt_code: String(v.alt_code).trim() || null, dp_reference: String(v.dp_reference).trim() || null, temp_low: n("temp_low"),
         temp_high: n("temp_high"), rh_low: n("rh_low"), rh_high: n("rh_high"), served_by: v.served_by || null, iso_class_rest: n("iso_class_rest"),
         iso_class_op: n("iso_class_op"), reason: String(v.reason).trim() || null });
       toast(t("rm.saved")); onSaved();
@@ -380,6 +380,8 @@ function RoomEditor({ room, systems, onClose, onSaved }: { room: RoomRow; system
           options={GRADES.map((g) => ({ value: g, label: g === "none" ? t("qg.gradeNone") : g === "CNC" ? "CNC" : `${t("qg.grade", { g })}` }))} />
         <SelectField label={t("rm.f.ahu")} value={String(v.served_by)} onChange={(x) => setV({ ...v, served_by: x })}
           options={[{ value: "", label: "—" }, ...systems.map((s) => ({ value: s.id, label: `${s.code} · ${s.name_en}` }))]} />
+        <TextField label={t("rm.f.altCode")} hint={t("rm.f.altCodeHint")} value={String(v.alt_code)} onChange={(x) => setV({ ...v, alt_code: x })} maxLength={60} dir="ltr" />
+        <span />
         {tf("area_m2", "rm.f.area")}{tf("volume_m3", "rm.f.volume")}
         {tf("design_ach", "rm.f.ach")}{tf("design_dp_pa", "rm.f.dp")}
         {tf("dp_min", "rm.f.dpMin")}{tf("dp_max", "rm.f.dpMax")}

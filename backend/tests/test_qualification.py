@@ -208,10 +208,14 @@ def test_demo_and_add_on(plant, server, platform):
     status, tl, _ = demo.get("/api/tasks?kind=qualification&state=in_progress")
     ahu = next(t for t in tl["items"] if t["asset_code"] == "AHU-01")
     _, t, _ = demo.get(f"/api/tasks/{ahu['id']}")
-    assert t["released"] and t["qual"]["counts"]["missing"] == 0 and t["qual"]["verdict_preview"] == "fail"
+    assert t["released"] and t["qual"]["counts"]["missing"] == 0 and t["qual"]["verdict_preview"] == "fail" and t["certificate"]
     assert t["previous"] and t["previous"][0]["verdict"] == "pass"
     fails = [b for b in t["qual"]["blocks"] if b["status"] == "fail"]
     assert len(fails) == 1 and fails[0]["subject"].startswith("r:")
+    # the demo moment: completing it opens the impact assessment and the deviation
+    status, done, _ = demo.post(f"/api/tasks/{ahu['id']}/complete", {"email": "admin@qdemo.test", "password": PW})
+    assert status == 200, done
+    assert done["verdict"] == "fail" and done["impact_created"] and done["deviation_created"]
     # the other systems: LAF unit (equipment + its filters), compressed air (points of use), cold room mapping
     _, tl, _ = demo.get("/api/tasks?kind=qualification&state=open")
     codes = {x["asset_code"] for x in tl["items"]} | {x["asset_code"] for x in demo.get("/api/tasks?kind=qualification&state=overdue")[1]["items"]}
@@ -228,3 +232,49 @@ def test_demo_and_add_on(plant, server, platform):
     util = next(c for c in cl["items"] if c["code"] == "UTILITY")
     status, c2, _ = demo.patch(f"/api/asset-classes/{util['id']}", {"qual_role": "system", "reason": "Utilities are qualified systems"})
     assert status == 200 and c2["qual_role"] == "system"
+
+
+def test_ai_reads_contractor_report(plant, server, platform, fake_ai):
+    import io
+    from reportlab.pdfgen import canvas
+    status, body, _ = platform.post("/api/platform/tenants", {"code": "QREP", "name": "Qual Report",
+                                                              "admin": {"email": "admin@qrep.test", "full_name": "Rep Admin"}})
+    demo = sign_in_first_time(server, "admin@qrep.test", body["temporary_password"], PW)
+    assert demo.post("/api/sample-data", {"give_me_roles": True})[0] == 200
+    _, tl, _ = demo.get("/api/tasks?kind=qualification&q=AHU-02")
+    task = next(x for x in tl["items"] if x["asset_code"] == "AHU-02" and x["status"] in ("open", "in_progress"))
+    assert demo.post(f"/api/tasks/{task['id']}/accept", {})[0] == 200
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    for n in (1, 2):
+        c.drawString(72, 720, f"Performance requalification results data sheet – page {n}")
+        c.showPage()
+    c.save()
+    status, f = demo.upload("RQ-AHU-02.pdf", buf.getvalue(), "certificate")
+    assert status == 200, f
+    status, out, _ = demo.post(f"/api/tasks/{task['id']}/qual-report", {"file_ids": [f["id"]]})
+    assert status == 200, out
+    prompt = fake_ai.requests[-1]["body"]["messages"][0]["content"][0]["text"]
+    assert "requalification report" in prompt and "RM-PC-R" in prompt and "R-105" in prompt and "never the average" in prompt
+    assert "code in the contractor's report: OCT-B1-105" in prompt
+    assert len(fake_ai.requests[-1]["body"]["messages"][0]["content"]) == 3            # two pages per call
+    blocks = {(b["test_id"], b["subject"]): b for b in out["blocks"]}
+    _, t, _ = demo.get(f"/api/tasks/{task['id']}")
+    tests = {x["code"]: x["id"] for x in t["qual"]["tests"]}
+    subj = {s["code"]: s["key"] for s in t["qual"]["subjects"]}
+    temp = blocks[(tests["RM-TEMP"], subj["R-105"])]
+    assert [r["vals"]["t"] for r in temp["rows"]] == [21.4, 21.6, 22.0, 26.1, 21.9] and temp["rows"][0]["location"] == "P1"
+    assert blocks[(tests["RM-DP"], subj["R-106"])]["rows"][0]["vals"]["dp"] == 7
+    # rows that match no subject or test are listed, not guessed
+    assert {u["printed"] for u in out["unmatched"]} >= {"Production MGT II 01XX129", "?"}
+    # the report says "Yes" for 26.1 °C, but the room range is 18–25 °C: flagged for the reviewer
+    assert out["disagree"] == [{"test": "RM-TEMP", "subject": "R-105", "location": "P4", "commach": "fail", "report": "pass"}]
+    assert out["report_no"] == "RQ-DEMO-01" and out["suggestion"]["id"]
+    # the person applies the reading (corrects P4 after checking the report) and saves; the AI review is recorded
+    temp["rows"][3]["vals"]["t"] = 24.1
+    status, t, _ = demo.put(f"/api/tasks/{task['id']}/qual-results", {"blocks": out["blocks"], "source": "ai",
+                                                                     "ai_suggestion_id": out["suggestion"]["id"]})
+    assert status == 200, t
+    b = next(x for x in t["qual"]["blocks"] if x["test_id"] == tests["RM-TEMP"] and x["subject"] == subj["R-105"])
+    assert b["status"] == "pass" and all(r["source"] == "ai" for r in b["rows"])
+    assert t["ai"]["status"] == "accepted" and "RM-TEMP|R-105|4|t" in t["ai"]["changed_fields"]

@@ -167,6 +167,10 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
     a system serving grade A/B rooms must be requalified at least every 6 months, C/D every 12 (Annex 1 §4.31).
   - The task holds a results grid per subject × test × location, checked as values are typed; completion is signed,
     the record frozen; a failure opens an impact assessment and, by the company rule, a deviation.
+  - **AI reading of the contractor's report** (PDF or page photos, up to 60 pages at a time, two pages per call):
+    results tables are mapped to tests and rooms (by our code, the room's code in contractor reports, or its name),
+    individual points not averages; unmatched rows and rows the report judges differently from ComMach are listed;
+    nothing is saved until the person checks the grid and saves, and their corrections are recorded.
 
 The web app is English and Arabic (right-to-left), with light, dark and system themes, and works on phones and tablets.
 
