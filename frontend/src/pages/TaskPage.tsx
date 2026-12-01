@@ -3,7 +3,7 @@
 import { QualGrid, ReportDialog, applyReport, toBody as qualBody, toEdit as qualEdit, validGrid, type EditState, type QGrid } from "../components/QualGrid";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  LuArrowLeft, LuCalendarClock, LuCheck, LuCircleCheck, LuCircleX, LuFileText, LuHandshake, LuPlus, LuSave, LuSignature, LuSparkles,
+  LuArrowLeft, LuCalendarClock, LuPrinter, LuCheck, LuCircleCheck, LuCircleX, LuFileText, LuHandshake, LuPlus, LuSave, LuSignature, LuSparkles,
   LuTrash2, LuTruck, LuUpload, LuX,
   LuClock, LuFactory,
 } from "react-icons/lu";
@@ -348,6 +348,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
             onClick={() => act("accept", () => post<Task>(`/api/tasks/${x.id}/accept`))}>{t("task.accept")}</Button>}
           {x.perms.send && x.status !== "at_vendor" && <Button icon={<LuTruck />} onClick={() => setDialog("send")}>{t("task.send")}</Button>}
           {edit && isQ && me?.tenant?.ai.certificate && <Button icon={<LuSparkles />} onClick={() => setReading(true)}>{t("qr.button")}</Button>}
+          {isQ && x.status !== "cancelled" && <Button icon={<LuPrinter />} title={x.status === "completed" ? undefined : t("qlt.draftHint")}
+            onClick={() => window.open(`/api/tasks/${x.id}/qual-report.pdf`, "_blank", "noopener")}>{x.status === "completed" ? t("qlt.printReport") : t("qlt.printDraft")}</Button>}
           {edit && x.perms.ai && me?.tenant?.ai.certificate && (
             <Button icon={<LuSparkles />} busy={busy === "ai"} onClick={readCert}>{busy === "ai" ? t("task.readingCert") : t("task.readCert")}</Button>
           )}

@@ -546,3 +546,26 @@ def save_map(call: Call):
         else:
             raise bad(f"moves.{i}", "Unknown target.")
     return map_data(call, b.site_id)
+
+
+# ================================================================== requalification report (PDF)
+@endpoint(auth="tenant_user")
+def report_pdf(call: Call):
+    """The requalification report of a task; a task that is not completed prints as a draft."""
+    from starlette.responses import Response
+
+    from .qual_pdf import render
+    from .work import task_detail, today
+    t = task_detail(call, call.path["task_id"])
+    if t["kind"] != "qualification":
+        raise bad("kind", "This is not a qualification task.")
+    ids = [str(r["file_id"]) for b in t["qual"]["blocks"] for r in b["rows"] if r.get("file_id")]
+    if t.get("certificate"):
+        ids.append(str(t["certificate"]["id"]))
+    files = {str(f["id"]): f for f in call.tx.q("SELECT id, filename, sha256 FROM files WHERE id = ANY(%s::uuid[])", ids)} if ids else {}
+    company = call.tx.val("SELECT name FROM tenants WHERE id = %s", call.tenant_id)
+    data = render(t, company, files, today(call))
+    call.tx.event("EXPORT", "tasks", str(t["id"]), f"{t['number']} requalification report",
+                  {"format": "pdf", "status": t["status"], "verdict": t["verdict"]})
+    name = f"Requalification-report_{t['number']}_{t['asset']['code']}.pdf"
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"'})

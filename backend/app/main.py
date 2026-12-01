@@ -195,6 +195,7 @@ API_ROUTES = [
     Route("/api/templates/{template_id}/tests", qual_r.put_tests, methods=["PUT"]),
     Route("/api/tasks/{task_id}/qual-results", qual_r.put_qual_results, methods=["PUT"]),
     Route("/api/tasks/{task_id}/qual-report", qual_r.read_report, methods=["POST"]),
+    Route("/api/tasks/{task_id}/qual-report.pdf", qual_r.report_pdf, methods=["GET"]),
     Route("/api/risk", risk_r.list_risk, methods=["GET"]),
     Route("/api/risk/{risk_id}", risk_r.get_risk, methods=["GET"]),
     Route("/api/risk/{risk_id}", risk_r.update_risk, methods=["PATCH"]),

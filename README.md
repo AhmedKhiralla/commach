@@ -171,6 +171,10 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
     a system serving grade A/B rooms must be requalified at least every 6 months, C/D every 12 (Annex 1 §4.31).
   - The task holds a results grid per subject × test × location, checked as values are typed; completion is signed,
     the record frozen; a failure opens an impact assessment and, by the company rule, a deviation.
+  - **Requalification report** (PDF, from the task page): system and protocol, scope with grades and the Annex 1
+    interval check, a pass/fail matrix of subjects × tests, every result against its limit with failures highlighted,
+    the impact assessment and deviation it opened, evidence files with SHA-256, and the e-signatures; an unfinished
+    task prints as a draft that is not valid for GMP use. Each print is logged in the audit trail.
   - **AI reading of the contractor's report** (PDF or page photos, up to 60 pages at a time, two pages per call):
     results tables are mapped to tests and rooms (by our code, the room's code in contractor reports, or its name),
     individual points not averages; unmatched rows and rows the report judges differently from ComMach are listed;

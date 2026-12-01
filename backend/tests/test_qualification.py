@@ -216,6 +216,13 @@ def test_demo_and_add_on(plant, server, platform):
     status, done, _ = demo.post(f"/api/tasks/{ahu['id']}/complete", {"email": "admin@qdemo.test", "password": PW})
     assert status == 200, done
     assert done["verdict"] == "fail" and done["impact_created"] and done["deviation_created"]
+    # the requalification report: signed, the failure, the impact assessment and the deviation, the contractor's report
+    status, pdf, h = demo.get(f"/api/tasks/{ahu['id']}/qual-report.pdf", raw=True)
+    assert status == 200 and pdf[:4] == b"%PDF" and "AHU-01" in h["content-disposition"]
+    text = _pdf_text(pdf)
+    for needle in ("Requalification report", "COMPLETED", "Does not meet the acceptance criteria", "R-103", "FAIL",
+                   done["impact_number"] if "impact_number" in done else "Impact assessment", "Deviation", "Record SHA-256"):
+        assert needle in text, needle
     # the other systems: LAF unit (equipment + its filters), compressed air (points of use), cold room mapping
     _, tl, _ = demo.get("/api/tasks?kind=qualification&state=open")
     codes = {x["asset_code"] for x in tl["items"]} | {x["asset_code"] for x in demo.get("/api/tasks?kind=qualification&state=overdue")[1]["items"]}
@@ -223,6 +230,9 @@ def test_demo_and_add_on(plant, server, platform):
     laf = next(x for x in tl["items"] if x["asset_code"] == "LAF-01")
     _, lt, _ = demo.get(f"/api/tasks/{laf['id']}")
     assert {s["role"] for s in lt["qual"]["subjects"]} == {"equipment", "filter"}
+    status, pdf, _ = demo.get(f"/api/tasks/{laf['id']}/qual-report.pdf", raw=True)       # not done yet: a draft
+    text = _pdf_text(pdf)
+    assert status == 200 and "DRAFT" in text and "not valid for GMP use" in text and "Not concluded" in text
     cr = next(x for x in tl["items"] if x["asset_code"] == "CR-01")
     _, ct, _ = demo.get(f"/api/tasks/{cr['id']}")
     mt = next(b for b in ct["qual"]["blocks"] if b["limits"].get("tmin"))
@@ -311,3 +321,9 @@ def test_system_map(plant):
     _, t, _ = admin.get(f"/api/tasks/{task['id']}")
     codes = {s["code"] for s in t["qual"]["subjects"]}
     assert {"R-104", "HEPA-101-2"} <= codes and "R-103" not in codes
+
+
+def _pdf_text(pdf: bytes) -> str:
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(pdf)
+    return "\n".join(doc[i].get_textpage().get_text_range() for i in range(len(doc)))
