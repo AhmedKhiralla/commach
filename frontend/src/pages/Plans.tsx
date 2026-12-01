@@ -25,7 +25,7 @@ interface PlanView {
   can_review: boolean; can_approve: boolean; site_id: string; kind: string; year: number;
 }
 
-export function PlanPage({ kind }: { kind: "calibration" | "pm" }) {
+export function PlanPage({ kind }: { kind: "calibration" | "pm" | "qualification" }) {
   const { t, lang, month, dateTime } = useI18n();
   const { me, siteId: currentSite } = useSession();
   const day = useDay();
@@ -37,7 +37,7 @@ export function PlanPage({ kind }: { kind: "calibration" | "pm" }) {
   const [signing, setSigning] = useState<null | "review" | "approve">(null);
   const v = useLoad(() => get<PlanView>(`/api/plans${qs({ site_id: site, kind, year })}`), [site, kind, year]);
   useEffect(() => { navigate(`/plans/${kind}${qs({ site_id: site, year })}`, true); }, [site, year, kind]);
-  const base = kind === "pm" ? "/maintenance" : "/calibration";
+  const base = kind === "pm" ? "/maintenance" : kind === "qualification" ? "/qualification" : "/calibration";
   const rows = useMemo(() => (v.data?.rows ?? []).filter((r) => !q || `${r.asset_code} ${r.asset_name_en} ${r.template_code ?? ""}`.toLowerCase().includes(q.toLowerCase())), [v.data, q]);
   const approvedAt = v.data?.plan?.approved_at;
   const statusTone = { draft: undefined, reviewed: "warn", approved: "ok" } as const;
@@ -48,7 +48,7 @@ export function PlanPage({ kind }: { kind: "calibration" | "pm" }) {
     <>
       <PageHead title={t(`plan.title.${kind}` as StringKey)} lead={<>{t("plan.lead")}{v.data?.gating ? ` ${t("plan.leadGate")}` : ""}</>} actions={<>
         <Button icon={<LuPrinter />} onClick={() => window.open(`/api/plans/pdf${qs({ site_id: site, kind, year })}`, "_blank", "noopener")}>{t("plan.pdf")}</Button>
-        <PrintFormButton source={kind === "pm" ? "pm_plan" : "calibration_plan"} params={{ site_id: site, year }} label={t("fm.printPlan")} />
+        {kind !== "qualification" && <PrintFormButton source={kind === "pm" ? "pm_plan" : "calibration_plan"} params={{ site_id: site, year }} label={t("fm.printPlan")} />}
         {v.data?.can_review && (v.data.status === "draft" || v.data.changed_since_signed) && <Button icon={<LuSignature />} onClick={() => setSigning("review")}>{t("plan.review")}</Button>}
         {v.data?.can_approve && <Button variant="primary" icon={<LuSignature />} onClick={() => setSigning("approve")}>{t("plan.approve")}</Button>}
       </>} />

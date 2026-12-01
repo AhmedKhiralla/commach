@@ -38,8 +38,9 @@ function EndSchedule({ schedule, onClose, onDone }: { schedule: Schedule; onClos
 }
 
 export function AssetCalibration({ asset, onChanged, kind = "calibration" }: {
-  asset: { id: string; code: string; site_id: string }; onChanged?: () => void; kind?: "calibration" | "pm";
+  asset: { id: string; code: string; site_id: string }; onChanged?: () => void; kind?: "calibration" | "pm" | "qualification";
 }) {
+  const ql = kind === "qualification";
   const pm = kind === "pm";
   const { t } = useI18n();
   const day = useDay();
@@ -58,9 +59,9 @@ export function AssetCalibration({ asset, onChanged, kind = "calibration" }: {
   return (
     <div className="stack">
       <section className="panel">
-        <div className="panel-head"><h3>{pm ? t("asset.tab.maintenance") : t("asset.tab.calibration")}</h3><span className="spacer" />
+        <div className="panel-head"><h3>{ql ? t("asset.tab.qualification") : pm ? t("asset.tab.maintenance") : t("asset.tab.calibration")}</h3><span className="spacer" />
           {w.data.can_plan && (pm || active.length === 0) && <Button size="sm" variant="primary" icon={<LuCalendarClock />}
-            onClick={() => setPlanning("new")}>{pm ? (active.length ? t("sch.addPm") : t("pmw.plan")) : t("cw.plan")}</Button>}
+            onClick={() => setPlanning("new")}>{ql ? t("sch.planQl") : pm ? (active.length ? t("sch.addPm") : t("pmw.plan")) : t("cw.plan")}</Button>}
         </div>
         {cal.length === 0 ? <Empty icon={<LuCalendarClock />} title={pm ? t("sch.nonePm") : t("sch.none")} body={pm ? t("sch.nonePmBody") : t("sch.noneBody")} /> : (
           <ul className="cm-scheds">

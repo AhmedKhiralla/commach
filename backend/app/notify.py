@@ -26,10 +26,13 @@ from .config import settings
 log = logging.getLogger("commach.notify")
 LOCK_ID = 727_041
 STATE: dict = {"last_run": None, "last_error": None}   # shown by the system check
-SUPERVISORS = {"calibration": ("qa_calibration_officer", "engineering_supervisor"), "pm": ("engineering_supervisor",)}
-REVIEWERS = {"calibration": ("qa_approver", "qa_calibration_officer"), "pm": ("engineering_supervisor", "engineering_manager", "qa_approver")}
+SUPERVISORS = {"calibration": ("qa_calibration_officer", "engineering_supervisor"), "pm": ("engineering_supervisor",),
+               "qualification": ("engineering_supervisor", "qa_calibration_officer")}
+REVIEWERS = {"calibration": ("qa_approver", "qa_calibration_officer"), "pm": ("engineering_supervisor", "engineering_manager", "qa_approver"),
+             "qualification": ("qa_approver", "qa_calibration_officer")}
 APPROVE_SUPERVISOR = {"calibration": ("engineering_supervisor", "engineering_manager", "qa_calibration_officer"),
-                      "pm": ("engineering_supervisor", "engineering_manager")}
+                      "pm": ("engineering_supervisor", "engineering_manager"),
+                      "qualification": ("engineering_supervisor", "engineering_manager", "qa_calibration_officer")}
 
 
 def base_url() -> str:
@@ -37,7 +40,7 @@ def base_url() -> str:
 
 
 def work_path(kind: str) -> str:
-    return "/calibration" if kind == "calibration" else "/maintenance"
+    return {"calibration": "/calibration", "qualification": "/qualification"}.get(kind, "/maintenance")
 
 
 # ------------------------------------------------------------------ people

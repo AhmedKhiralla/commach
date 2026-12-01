@@ -153,6 +153,20 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
   - **System check** for the platform owner after each deployment: database, migrations, row-level security,
     audit-trail integrity, stored files against their SHA-256, e-mail and AI sign-in, scheduler and settings.
   - Load-tested with 1,022 assets and 25 simultaneous users (see `docs/validation`).
+- **Utilities and cleanroom requalification** (Qualification):
+  - **Rooms** are the register's room locations with grade (A–D, CNC), ISO class, area, volume, unidirectional flow,
+    design air changes, pressure difference, temperature and humidity range, and the AHU that serves them. Terminal
+    HEPA filters are assets in the room; points of use (air, N₂, steam) are child assets of their system.
+  - **Protocols** (QA-approved, versioned): tests on the system, its rooms, their filters, equipment (LAF units,
+    storage areas) or points of use; measured parameters with limits that are fixed, by room grade (Annex 1 Table 1),
+    from the room's design data, the asset's range, or ±% of a design value; pass/fail and visual tests with
+    evidence (smoke-study videos); locations fixed, free or counted from the room area (ISO 14644-1 Table A.1).
+  - **Standard library**: HVAC (AHU + rooms), LAF/booth, compressed air (ISO 8573-1 2:2:1), nitrogen, pure steam
+    (EN 285 + condensate), temperature mapping — added as drafts to adapt and approve.
+  - Requalification is planned like calibration and PM (annual plan, release, acceptance, escalation, rescheduling);
+    a system serving grade A/B rooms must be requalified at least every 6 months, C/D every 12 (Annex 1 §4.31).
+  - The task holds a results grid per subject × test × location, checked as values are typed; completion is signed,
+    the record frozen; a failure opens an impact assessment and, by the company rule, a deviation.
 
 The web app is English and Arabic (right-to-left), with light, dark and system themes, and works on phones and tablets.
 

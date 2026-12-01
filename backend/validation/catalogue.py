@@ -60,6 +60,10 @@ REQUIREMENTS = [
     ("URS-CAL-07", "Calibration", "Each instrument has a versioned risk assessment (severity x occurrence x detectability) justifying its GMP criticality, calibration interval and critical parameters; QA approves it with an electronic signature; approved versions are frozen; assessments are flagged for review when due, after an out-of-tolerance result, or when the register or schedule no longer match.",
      "11.10(e), 11.50, 11.70; Annex 11 §1, §5; ICH Q9", ["test_scoring_rules", "test_draft_review_approve_and_version", "test_ai_draft_and_review_flags",
                                                        "test_impact_ai_uses_risk_assessment"]),
+    ("URS-QL-01", "Qualification", "Utilities and cleanrooms are requalified periodically to versioned, QA-approved protocols: tests per system, room, terminal filter, equipment and point of use, with acceptance criteria fixed, by room grade (EU GMP Annex 1) or from room design data, and ISO 14644-1 sampling locations from the room area.",
+     "11.10(a), 11.10(e), 11.50; Annex 11 §4, §9; Annex 15; Annex 1 §4.25–4.36", ["test_rules", "test_requalification_flow"]),
+    ("URS-QL-02", "Qualification", "Requalification of systems serving grade A/B rooms is planned at least every 6 months and C/D every 12 (Annex 1 §4.31); tasks are released by the approved plan; results are evaluated per location, completed with an electronic signature and frozen; a failure opens an impact assessment and a deviation.",
+     "11.10(e), 11.10(f), 11.50, 11.70; Annex 1 §4.31", ["test_requalification_flow"]),
     ("URS-CAL-06", "Calibration", "Overdue work is counted; tasks can be cancelled and schedules ended.", "", ["test_cancel_overdue_and_counts"]),
 
     # ---------------------------------------------------------------- preventive maintenance
@@ -148,6 +152,10 @@ TESTS = {
     "test_plan_approval_releases_work": ("The annual plan is reviewed and approved by two different people before tasks can start.", "Work refused before approval; allowed after; same person refused twice."),
     "test_plan_pdf": ("The annual plan prints as a PDF.", "Valid PDF with the plan rows."),
     "test_manual_ai_drafts_checklists": ("The AI drafts PM checklists from a manual; a person creates the checklist from the draft.", "Draft groups, items and spare parts; checklist created."),
+    "test_rules": ("Qualification rules: ISO 14644-1 location count, Annex 1 particle limits by grade and occupancy state, design-based and relative criteria, evidence, verdict.",
+                   "Every boundary (area 2/32/33/1000/2000 m², grade B at rest and in operation, ±10 % of design, missing video) gives the documented result."),
+    "test_requalification_flow": ("A protocol is loaded from the library, edited, approved and frozen; rooms and filters are defined; the 6-month Annex 1 limit is enforced; the plan releases the task; the grid is filled, a failing location fails the requalification and opens an impact assessment and a deviation.",
+                                  "All steps as expected; record frozen after the signature."),
     "test_scoring_rules": ("The proposed criticality and interval follow the documented rules; occurrence follows the history; review flags are raised.",
                            "Every boundary case (severity 5, RPN 48 and 18, occurrence 4 halving, non-GMP) gives the documented result."),
     "test_draft_review_approve_and_version": ("A risk assessment is drafted from the template, completed, approved by QA with a signature, frozen, revised and printed.",

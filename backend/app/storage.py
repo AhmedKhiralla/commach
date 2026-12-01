@@ -38,11 +38,16 @@ def sniff(data: bytes, filename: str) -> tuple[str, str]:
             return mime, ext
     if data[:12].startswith(b"RIFF") and data[8:12] == b"WEBP":
         return "image/webp", ".webp"
+    if data[4:8] == b"ftyp":                       # ISO base media: MP4 / MOV (smoke-study videos)
+        brand = data[8:12]
+        return ("video/quicktime", ".mov") if brand == b"qt  " else ("video/mp4", ".mp4")
+    if data.startswith(b"\x1a\x45\xdf\xa3"):          # Matroska / WebM
+        return "video/webm", ".webm"
     if data.startswith(b"PK\x03\x04"):
         ext = os.path.splitext(filename.lower())[1]
         if ext in OFFICE:
             return OFFICE[ext], ext
-    raise StorageError("Upload a PDF, photo (JPEG, PNG, WebP, TIFF), Excel (.xlsx) or Word (.docx) file.")
+    raise StorageError("Upload a PDF, photo (JPEG, PNG, WebP, TIFF), video (MP4, MOV, WebM), Excel (.xlsx) or Word (.docx) file.")
 
 
 def key_for(tenant_id: str, sha: str, ext: str) -> str:

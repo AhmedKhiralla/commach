@@ -20,7 +20,8 @@ SOURCES = ("calibration_plan", "pm_plan", "calibration_record", "pm_record", "hi
 LISTS = ("rows", "se_rows", "results", "standards", "parts", "history")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 VERDICT = {"calibration": {"pass": "Pass", "adjusted": "Out of tolerance – adjusted", "fail": "Out of tolerance"},
-           "pm": {"pass": "Done – no findings", "fail": "Done – findings", "adjusted": "Done – adjusted"}}
+           "pm": {"pass": "Done – no findings", "fail": "Done – findings", "adjusted": "Done – adjusted"},
+           "qualification": {"pass": "Meets the acceptance criteria", "fail": "Does not meet the acceptance criteria", "adjusted": "Adjusted"}}
 STATUS_TEXT = {"draft": "Not yet released", "in_service": "In service", "restricted": "Restricted use", "standby": "Standby",
                "out_of_service": "Out of service – do not use", "quarantined": "Quarantine – do not use",
                "out_for_calibration": "At calibration – do not use", "retired": "Retired", "disposed": "Disposed",
@@ -114,7 +115,7 @@ def plan_context(call, site_id: str, kind: str, year: int) -> tuple[dict, str]:
         se.append({**{k: "" for k in base}, "activity": "E", **{f"m{m}": row[f"e{m}"] for m in range(1, 13)}})
     p = v["plan"] or {}
     rs, aps = p.get("reviewed_signature"), p.get("approved_signature")
-    ctx = {"plan": {"year": year, "kind": "Calibration" if kind == "calibration" else "Preventive maintenance",
+    ctx = {"plan": {"year": year, "kind": {"calibration": "Calibration", "qualification": "Requalification"}.get(kind, "Preventive maintenance"),
                     "status": {"draft": "Draft", "reviewed": "Reviewed", "approved": "Approved"}[v["status"]], "count": v["count"],
                     "reviewed_by": (rs or {}).get("user_name") or p.get("reviewed_by_name") or "",
                     "reviewed_at": fmt_date((rs or {}).get("signed_at") or p.get("reviewed_at")),

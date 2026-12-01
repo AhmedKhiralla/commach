@@ -5,6 +5,7 @@ import { todoAr, todoEn } from "./strings_todo";
 import { formsAr, formsEn } from "./strings_forms";
 import { anAr, anEn } from "./strings_an";
 import { riskAr, riskEn } from "./strings_risk";
+import { qualAr, qualEn } from "./strings_qual";
 import { cmAr, cmEn } from "./strings_cm";
 
 const enBase = {
@@ -390,7 +391,7 @@ const enBase = {
   "forbidden.body": "Ask your company administrator for the role you need.",
 };
 
-export const en = { ...enBase, ...cmEn, ...calEn, ...pmEn, ...todoEn, ...formsEn, ...anEn, ...riskEn };
+export const en = { ...enBase, ...cmEn, ...calEn, ...pmEn, ...todoEn, ...formsEn, ...anEn, ...riskEn, ...qualEn };
 export type StringKey = keyof typeof en;
 
 const arBase: Record<keyof typeof enBase, string> = {
@@ -763,4 +764,4 @@ const arBase: Record<keyof typeof enBase, string> = {
   "forbidden.body": "اطلب من مسؤول شركتك الدور المناسب.",
 };
 
-export const ar: Record<StringKey, string> = { ...arBase, ...cmAr, ...calAr, ...pmAr, ...todoAr, ...formsAr, ...anAr, ...riskAr } as Record<StringKey, string>;
+export const ar: Record<StringKey, string> = { ...arBase, ...cmAr, ...calAr, ...pmAr, ...todoAr, ...formsAr, ...anAr, ...riskAr, ...qualAr } as Record<StringKey, string>;

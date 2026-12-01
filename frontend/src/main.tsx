@@ -26,12 +26,13 @@ import { Assets } from "./pages/Assets";
 import { ImportPage } from "./pages/Import";
 import { Classes, Departments, Vendors } from "./pages/Lists";
 import { Locations } from "./pages/Locations";
-import { CalibrationWork, MaintenanceWork } from "./pages/Calibration";
+import { CalibrationWork, MaintenanceWork, QualificationWork } from "./pages/Calibration";
 import { PlanPage } from "./pages/Plans";
 import { TodoPage } from "./pages/Todo";
 import { DeviationPage, Deviations } from "./pages/Deviations";
 import { ImpactPage, Impacts } from "./pages/Impacts";
 import { RiskList, RiskPage } from "./pages/Risk";
+import { ProtocolPage, Protocols, Rooms } from "./pages/Qualification";
 import { TaskPage } from "./pages/TaskPage";
 import { Templates } from "./pages/Templates";
 
@@ -61,7 +62,9 @@ function Routes() {
   if ((m = match("/calibration/tasks/:id", path))) return gate(tenantUser, <TaskPage key={m.id} taskId={m.id} />);
   if ((m = match("/deviations/:id", path))) return gate(tenantUser, <DeviationPage key={m.id} id={m.id} />);
   if ((m = match("/maintenance/tasks/:id", path))) return gate(tenantUser, <TaskPage key={m.id} taskId={m.id} />);
-  if ((m = match("/plans/:kind", path)) && (m.kind === "calibration" || m.kind === "pm"))
+  if ((m = match("/qualification/tasks/:id", path))) return gate(tenantUser, <TaskPage key={m.id} taskId={m.id} />);
+  if ((m = match("/qualification/protocols/:id", path))) return gate(tenantUser, <ProtocolPage key={m.id} id={m.id} />);
+  if ((m = match("/plans/:kind", path)) && (m.kind === "calibration" || m.kind === "pm" || m.kind === "qualification"))
     return gate(tenantUser, <PlanPage key={m.kind} kind={m.kind} />);
   if ((m = match("/calibration/impacts/:id", path))) return gate(tenantUser, <ImpactPage key={m.id} impactId={m.id} />);
   if ((m = match("/calibration/risk/:id", path))) return gate(tenantUser, <RiskPage key={m.id} id={m.id} />);
@@ -77,6 +80,9 @@ function Routes() {
     case "/maintenance/templates": return gate(tenantUser, <Templates key="pm" kind="pm" />);
     case "/calibration/impacts": return gate(tenantUser, <Impacts />);
     case "/calibration/risk": return gate(tenantUser, <RiskList />);
+    case "/qualification": return gate(tenantUser, <QualificationWork />);
+    case "/qualification/protocols": return gate(tenantUser, <Protocols />);
+    case "/qualification/rooms": return gate(tenantUser, <Rooms />);
     case "/forms": return gate(tenantUser, <FormsPage />);
     case "/analysis": return gate(tenantUser, <AnalysisPage />);
     case "/ask": return gate(tenantUser, <AskPage />);

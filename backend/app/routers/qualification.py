@@ -1,0 +1,404 @@
+"""Qualification: room data, the standard protocol library, protocol tests, the subjects of a qualification task, the
+results grid and its evaluation. Scheduling, tasks, signatures, review, escalation and deviations are shared with
+calibration and PM (routers/work.py)."""
+from __future__ import annotations
+
+import json
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from .. import qual, work
+from ..api import ApiError, Call, endpoint, not_found
+from ..common import bad, clean
+from ..perms import has_any, is_admin, require_site
+
+EDITORS = {"engineering_manager", "engineering_supervisor", "qa_calibration_officer", "qa_approver"}
+SYSTEM_TYPES = ("hvac", "laf", "compressed_air", "nitrogen", "gas", "pure_steam", "mapping", "other")
+
+
+def _can_edit(call: Call) -> bool:
+    return is_admin(call) or has_any(call, *EDITORS)
+
+
+# ================================================================== room data
+ROOM_FIELDS = ("iso_class_rest", "iso_class_op", "area_m2", "volume_m3", "unidirectional", "design_ach", "design_dp_pa",
+               "dp_reference", "temp_low", "temp_high", "rh_low", "rh_high", "served_by", "notes")
+
+
+def _room(call: Call, lid: str) -> dict:
+    loc = call.tx.one("SELECT id, site_id, kind, code, name_en, name_ar, cleanroom_grade FROM locations WHERE id = %s::uuid", lid)
+    if not loc:
+        raise not_found("Room")
+    require_site(call, str(loc["site_id"]))
+    return loc
+
+
+def room_detail(call: Call, lid: str) -> dict:
+    loc = _room(call, lid)
+    spec = call.tx.one("SELECT * FROM room_specs WHERE location_id = %s", loc["id"]) or {}
+    served = call.tx.one("SELECT id, code, name_en FROM assets WHERE id = %s", spec.get("served_by")) if spec.get("served_by") else None
+    filters = call.tx.q("SELECT a.id, a.code, a.name_en FROM assets a JOIN asset_classes c ON c.id = a.class_id"
+                        " WHERE a.location_id = %s AND c.qual_role = 'filter' AND a.status NOT IN ('retired', 'disposed', 'transferred')"
+                        " ORDER BY a.code", loc["id"])
+    iso = qual.iso_locations(spec.get("area_m2"))
+    return {"location": loc, "spec": {k: spec.get(k) for k in ROOM_FIELDS}, "served": served, "filters": filters,
+            "iso_locations": iso, "max_interval_months": qual.MAX_MONTHS.get(loc["cleanroom_grade"] or "")}
+
+
+@endpoint(auth="tenant_user")
+def get_room(call: Call):
+    return room_detail(call, call.path["location_id"])
+
+
+class RoomIn(BaseModel):
+    grade: Literal["A", "B", "C", "D", "CNC", "none"] | None = None
+    iso_class_rest: float | None = Field(default=None, ge=1, le=9)
+    iso_class_op: float | None = Field(default=None, ge=1, le=9)
+    area_m2: float | None = Field(default=None, gt=0, le=100000)
+    volume_m3: float | None = Field(default=None, gt=0, le=1000000)
+    unidirectional: bool = False
+    design_ach: float | None = Field(default=None, gt=0, le=1000)
+    design_dp_pa: float | None = Field(default=None, ge=-500, le=500)
+    dp_reference: str | None = Field(default=None, max_length=100)
+    temp_low: float | None = Field(default=None, ge=-80, le=200)
+    temp_high: float | None = Field(default=None, ge=-80, le=200)
+    rh_low: float | None = Field(default=None, ge=0, le=100)
+    rh_high: float | None = Field(default=None, ge=0, le=100)
+    served_by: str | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@endpoint(auth="tenant_user", body=RoomIn)
+def put_room(call: Call):
+    loc = _room(call, call.path["location_id"])
+    if not _can_edit(call):
+        raise ApiError(403, "forbidden", "Engineering or QA access is required to change room data.")
+    if loc["kind"] != "room":
+        raise bad("kind", "Room data is kept for locations of kind room.")
+    b: RoomIn = call.body
+    if b.temp_low is not None and b.temp_high is not None and b.temp_low > b.temp_high:
+        raise bad("temp_high", "The upper temperature must not be below the lower one.")
+    if b.rh_low is not None and b.rh_high is not None and b.rh_low > b.rh_high:
+        raise bad("rh_high", "The upper humidity must not be below the lower one.")
+    if b.served_by:
+        a = call.tx.one("SELECT a.site_id, c.qual_role FROM assets a JOIN asset_classes c ON c.id = a.class_id WHERE a.id = %s::uuid",
+                        b.served_by)
+        if not a or str(a["site_id"]) != str(loc["site_id"]):
+            raise bad("served_by", "Choose the air handling unit of this site.")
+    if clean(b.reason):
+        call.tx.reason(clean(b.reason))
+    if b.grade is not None and b.grade != loc["cleanroom_grade"]:
+        call.tx.x("UPDATE locations SET cleanroom_grade = %s WHERE id = %s", b.grade, loc["id"])
+    vals = b.model_dump(include=set(ROOM_FIELDS))
+    vals["dp_reference"], vals["notes"] = clean(vals["dp_reference"]), clean(vals["notes"])
+    cols = ", ".join(ROOM_FIELDS)
+    call.tx.x(f"INSERT INTO room_specs (location_id, tenant_id, {cols}) VALUES (%s, %s, {', '.join(['%s'] * len(ROOM_FIELDS))})"
+              f" ON CONFLICT (location_id) DO UPDATE SET " + ", ".join(f"{c} = EXCLUDED.{c}" for c in ROOM_FIELDS),
+              loc["id"], call.tenant_id, *[vals[c] for c in ROOM_FIELDS])
+    return room_detail(call, str(loc["id"]))
+
+
+@endpoint(auth="tenant_user")
+def list_rooms(call: Call):
+    """Rooms of the visible sites with their qualification data."""
+    from ..perms import visible_site_ids
+    sites = visible_site_ids(call)
+    rows = call.tx.q(
+        "SELECT l.id, l.code, l.name_en, l.name_ar, l.cleanroom_grade AS grade, l.site_id, s.code AS site_code, rs.area_m2,"
+        " rs.unidirectional, rs.design_ach, rs.design_dp_pa, rs.temp_low, rs.temp_high, rs.rh_low, rs.rh_high, rs.served_by,"
+        " a.code AS served_code, (SELECT count(*) FROM assets f JOIN asset_classes c ON c.id = f.class_id"
+        "  WHERE f.location_id = l.id AND c.qual_role = 'filter' AND f.status NOT IN ('retired', 'disposed', 'transferred')) AS filters"
+        " FROM locations l JOIN sites s ON s.id = l.site_id LEFT JOIN room_specs rs ON rs.location_id = l.id"
+        " LEFT JOIN assets a ON a.id = rs.served_by WHERE l.kind = 'room' AND l.active"
+        + (" AND l.site_id = ANY(%s::uuid[])" if sites is not None else "") + " ORDER BY s.code, l.code",
+        *([sites] if sites is not None else []))
+    for r in rows:
+        r["iso_locations"] = qual.iso_locations(r["area_m2"])
+    systems = call.tx.q("SELECT a.id, a.code, a.name_en, a.site_id FROM assets a JOIN asset_classes c ON c.id = a.class_id"
+                        " WHERE (c.qual_role = 'system' OR c.code = 'AHU') AND a.status NOT IN ('retired', 'disposed', 'transferred')"
+                        + (" AND a.site_id = ANY(%s::uuid[])" if sites is not None else "") + " ORDER BY a.code",
+                        *([sites] if sites is not None else []))
+    return {"items": rows, "systems": systems, "can_edit": _can_edit(call)}
+
+
+# ================================================================== protocols
+TEST_COLS = ("seq", "code", "name", "name_ar", "level", "state", "grades", "unidirectional_only", "locations", "n_locations",
+             "result_type", "parameters", "evidence", "method_ref", "required", "notes")
+
+
+def protocol_tests(call: Call, tid: str) -> list[dict]:
+    return call.tx.q("SELECT id, " + ", ".join(TEST_COLS) + " FROM qual_tests WHERE template_id = %s::uuid ORDER BY seq", tid)
+
+
+class Criteria(BaseModel):
+    mode: Literal["fixed", "grade", "room", "asset_range", "pct_of"] | None = None
+    low: float | None = None
+    high: float | None = None
+    by_grade: dict[Literal["A", "B", "C", "D", "CNC", "none"], dict[Literal["low", "high"], float | None]] | None = None
+    low_field: Literal["design_ach", "design_dp_pa", "temp_low", "rh_low"] | None = None
+    high_field: Literal["temp_high", "rh_high"] | None = None
+    ref: str | None = Field(default=None, max_length=20)
+    minus: float | None = Field(default=None, ge=0, le=100)
+    plus: float | None = Field(default=None, ge=0, le=100)
+
+
+class ParamIn(BaseModel):
+    key: str = Field(pattern=r"^[a-z][a-z0-9_]{0,19}$")
+    name: str = Field(min_length=1, max_length=80)
+    unit: str | None = Field(default=None, max_length=20)
+    criteria: Criteria = Field(default_factory=Criteria)
+    optional: bool = False
+
+
+class TestIn(BaseModel):
+    code: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$")
+    name: str = Field(min_length=1, max_length=200)
+    name_ar: str | None = Field(default=None, max_length=200)
+    level: Literal["system", "room", "filter", "equipment", "point"]
+    state: Literal["at_rest", "in_operation"] | None = None
+    grades: list[Literal["A", "B", "C", "D", "CNC", "none"]] = Field(default_factory=list)
+    unidirectional_only: bool = False
+    locations: Literal["one", "fixed", "iso14644", "free"] = "one"
+    n_locations: int | None = Field(default=None, ge=1, le=500)
+    result_type: Literal["values", "passfail", "visual"] = "values"
+    parameters: list[ParamIn] = Field(default_factory=list, max_length=12)
+    evidence: Literal["none", "optional", "required"] = "none"
+    method_ref: str | None = Field(default=None, max_length=300)
+    required: bool = True
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class TestsIn(BaseModel):
+    tests: list[TestIn] = Field(max_length=200)
+    system_type: Literal["hvac", "laf", "compressed_air", "nitrogen", "gas", "pure_steam", "mapping", "other"] | None = None
+
+
+def _check_tests(tests: list[TestIn]) -> None:
+    codes = set()
+    for i, t in enumerate(tests):
+        if t.code in codes:
+            raise bad(f"tests.{i}.code", f"Test code {t.code} is used twice.")
+        codes.add(t.code)
+        if t.locations == "fixed" and not t.n_locations:
+            raise bad(f"tests.{i}.n_locations", "Give the number of locations.")
+        if t.locations == "iso14644" and t.level != "room":
+            raise bad(f"tests.{i}.locations", "ISO 14644-1 locations are counted for rooms.")
+        if t.result_type == "values" and not t.parameters:
+            raise bad(f"tests.{i}.parameters", "A measured test needs at least one parameter.")
+        keys = [p.key for p in t.parameters]
+        if len(set(keys)) != len(keys):
+            raise bad(f"tests.{i}.parameters", "Two parameters have the same key.")
+        for p in t.parameters:
+            c = p.criteria
+            if c.mode == "pct_of" and c.ref not in keys:
+                raise bad(f"tests.{i}.parameters", f"{p.name}: the reference value must be another parameter of this test.")
+            if c.mode == "fixed" and c.low is not None and c.high is not None and c.low > c.high:
+                raise bad(f"tests.{i}.parameters", f"{p.name}: the upper limit is below the lower one.")
+
+
+def write_tests(call: Call, tid: str, tests: list[dict]) -> None:
+    call.tx.x("DELETE FROM qual_tests WHERE template_id = %s::uuid", tid)
+    for n, t in enumerate(tests, start=1):
+        params = [{**p, "criteria": {k: v for k, v in (p.get("criteria") or {}).items() if v is not None}} for p in t.get("parameters") or []]
+        call.tx.x("INSERT INTO qual_tests (tenant_id, template_id, seq, code, name, name_ar, level, state, grades, unidirectional_only,"
+                  " locations, n_locations, result_type, parameters, evidence, method_ref, required, notes)"
+                  " VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s::text[], %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s)",
+                  call.tenant_id, tid, n, t["code"], t["name"].strip(), clean(t.get("name_ar")), t["level"], t.get("state"),
+                  list(t.get("grades") or []), bool(t.get("unidirectional_only")), t.get("locations") or "one",
+                  t.get("n_locations") if t.get("locations") == "fixed" else None, t.get("result_type") or "values",
+                  json.dumps(params if (t.get("result_type") or "values") == "values" else []), t.get("evidence") or "none",
+                  clean(t.get("method_ref")), t.get("required", True), clean(t.get("notes")))
+
+
+@endpoint(auth="tenant_user", body=TestsIn)
+def put_tests(call: Call):
+    from .work import template_detail
+    t = template_detail(call, call.path["template_id"])
+    if t["kind"] != "qualification":
+        raise bad("kind", "Tests belong to qualification protocols.")
+    if not t["can_edit"]:
+        raise ApiError(403, "forbidden", "Only a draft protocol can be changed, by engineering or QA.")
+    b: TestsIn = call.body
+    _check_tests(b.tests)
+    write_tests(call, str(t["id"]), [x.model_dump() for x in b.tests])
+    if b.system_type:
+        call.tx.x("UPDATE templates SET system_type = %s WHERE id = %s", b.system_type, t["id"])
+    return template_detail(call, str(t["id"]))
+
+
+def ensure_classes(call: Call) -> None:
+    """The asset classes qualification uses, and their role (existing classes keep their names)."""
+    for code, en, ar, cat, role in qual.CLASSES:
+        call.tx.x("INSERT INTO asset_classes (tenant_id, code, name_en, name_ar, category, qual_role, qualification_default,"
+                  " pm_default) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (tenant_id, code) DO UPDATE SET"
+                  " qual_role = coalesce(asset_classes.qual_role, EXCLUDED.qual_role),"
+                  " qualification_default = asset_classes.qualification_default OR EXCLUDED.qualification_default",
+                  call.tenant_id, code, en, ar, cat, role, role in ("system", "equipment"), role in ("system", "equipment"))
+
+
+@endpoint(auth="tenant_user")
+def library(call: Call):
+    have = {r["code"] for r in call.tx.q("SELECT DISTINCT code FROM templates WHERE kind = 'qualification'")}
+    return {"items": [{"code": p["code"], "title": p["title"], "title_ar": p["title_ar"], "system_type": p["system_type"],
+                       "method_ref": p["method_ref"], "tests": len(p["tests"]), "exists": p["code"] in have,
+                       "interval": {"value": p["interval"][0], "unit": p["interval"][1]}} for p in qual.LIBRARY],
+            "can_edit": _can_edit(call)}
+
+
+class LibraryIn(BaseModel):
+    codes: list[str] = Field(min_length=1, max_length=20)
+
+
+@endpoint(auth="tenant_user", body=LibraryIn)
+def load_library(call: Call):
+    if not _can_edit(call):
+        raise ApiError(403, "forbidden", "Engineering or QA access is required to add protocols.")
+    ensure_classes(call)
+    created = []
+    for p in qual.LIBRARY:
+        if p["code"] not in call.body.codes or call.tx.val("SELECT 1 FROM templates WHERE code = %s", p["code"]):
+            continue
+        tid = str(call.tx.val(
+            "INSERT INTO templates (tenant_id, kind, code, title, title_ar, method_ref, description, system_type,"
+            " suggested_interval_value, suggested_interval_unit) VALUES (%s, 'qualification', %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            call.tenant_id, p["code"], p["title"], p["title_ar"], p["method_ref"], p.get("description"), p["system_type"],
+            p["interval"][0], p["interval"][1]))
+        write_tests(call, tid, p["tests"])
+        created.append({"id": tid, "code": p["code"]})
+    return {"created": created}
+
+
+# ================================================================== subjects and results
+def check_interval(call: Call, asset_id: str, value: int, unit: str) -> None:
+    """Annex 1: rooms of grade A/B are requalified at least every 6 months, C/D every 12."""
+    grades = [r["g"] for r in call.tx.q("SELECT l.cleanroom_grade AS g FROM room_specs rs JOIN locations l ON l.id = rs.location_id"
+                                        " WHERE rs.served_by = %s::uuid", asset_id)]
+    limit = qual.max_interval_months(grades)
+    if limit and work.interval_days(value, unit) > limit * 30.4375 + 0.5:
+        raise ApiError(422, "interval_too_long", f"This system serves grade {', '.join(sorted(set(grades) & set(qual.MAX_MONTHS)))}"
+                       f" rooms: requalify at least every {limit} months (EU GMP Annex 1 §4.31).",
+                       fields={"interval_value": "too_long"}, extra={"max_months": limit})
+
+
+def subjects(call: Call, asset_id: str) -> list[dict]:
+    root = call.tx.one("SELECT a.id, a.code, a.name_en, a.name_ar, a.range_min, a.range_max, a.unit, a.location_id,"
+                       " coalesce(c.qual_role, 'system') AS role FROM assets a JOIN asset_classes c ON c.id = a.class_id WHERE a.id = %s",
+                       asset_id)
+    out = []
+
+    def asset_subj(a, role, grade=None, room=None):
+        return {"key": f"a:{a['id']}", "asset_id": str(a["id"]), "room_id": None, "role": role, "code": a["code"],
+                "name_en": a["name_en"], "name_ar": a.get("name_ar"), "grade": grade, "room": room,
+                "asset": {"range_min": a.get("range_min"), "range_max": a.get("range_max"), "unit": a.get("unit")}}
+    root_role = root["role"] if root["role"] in ("system", "equipment") else "system"
+    out.append(asset_subj(root, root_role, "A" if root_role == "equipment" else None))
+    closed = "('retired', 'disposed', 'transferred')"
+    for a in call.tx.q("SELECT a.id, a.code, a.name_en, a.name_ar, a.range_min, a.range_max, a.unit, a.location_id, c.qual_role"
+                       " FROM assets a JOIN asset_classes c ON c.id = a.class_id WHERE a.parent_id = %s"
+                       f" AND c.qual_role IN ('filter', 'point', 'equipment') AND a.status NOT IN {closed} ORDER BY a.code", root["id"]):
+        out.append(asset_subj(a, a["qual_role"], "A" if root_role == "equipment" and a["qual_role"] == "filter" else None))
+    rooms = call.tx.q("SELECT l.id, l.code, l.name_en, l.name_ar, l.cleanroom_grade, rs.* FROM room_specs rs"
+                      " JOIN locations l ON l.id = rs.location_id WHERE rs.served_by = %s AND l.active ORDER BY l.code", root["id"])
+    seen = {s["asset_id"] for s in out}
+    for r in rooms:
+        spec = {k: r.get(k) for k in ROOM_FIELDS}
+        g = r["cleanroom_grade"] or "none"
+        out.append({"key": f"r:{r['id']}", "asset_id": None, "room_id": str(r["id"]), "role": "room", "code": r["code"],
+                    "name_en": r["name_en"], "name_ar": r["name_ar"], "grade": g, "room": spec, "asset": None})
+        for f in call.tx.q("SELECT a.id, a.code, a.name_en, a.name_ar FROM assets a JOIN asset_classes c ON c.id = a.class_id"
+                           f" WHERE a.location_id = %s AND c.qual_role = 'filter' AND a.status NOT IN {closed} ORDER BY a.code", r["id"]):
+            if str(f["id"]) not in seen:
+                out.append(asset_subj(f, "filter", g, spec))
+    return out
+
+
+def grid(call: Call, task: dict) -> dict:
+    """Every test x subject block of a qualification task, with its rows and their evaluation."""
+    tests = protocol_tests(call, str(task["template_id"])) if task["template_id"] else []
+    subs = subjects(call, str(task["asset_id"]))
+    rows = call.tx.q("SELECT q.id, q.test_id, q.asset_id, q.room_id, q.seq, q.location, q.vals, q.outcome, q.file_id, q.notes, q.source,"
+                     " f.filename, f.mime FROM qual_results q LEFT JOIN files f ON f.id = q.file_id WHERE q.task_id = %s ORDER BY q.seq",
+                     task["id"])
+    by = {}
+    for r in rows:
+        by.setdefault((str(r["test_id"]), f"a:{r['asset_id']}" if r["asset_id"] else f"r:{r['room_id']}"), []).append(r)
+    blocks = []
+    for s in subs:
+        for t in tests:
+            if not qual.applies(t, s):
+                continue
+            rs = by.get((str(t["id"]), s["key"]), [])
+            ev = qual.evaluate_block(t, s, rs)
+            blocks.append({"test_id": str(t["id"]), "subject": s["key"], "status": ev["status"],
+                           "required_locations": ev["required_locations"], "warning": ev["warning"],
+                           "limits": {p["key"]: dict(zip(("low", "high"), qual.limits(p, t, s))) for p in t["parameters"]},
+                           "rows": [{**r, "eval": e} for r, e in zip(rs, ev["rows"])]})
+    return {"tests": tests, "subjects": subs, "blocks": blocks, "verdict_preview": qual.verdict(blocks),
+            "counts": {k: sum(1 for b in blocks if b["status"] == k) for k in
+                       ("pass", "fail", "missing", "too_few_locations", "evidence_missing", "skipped")}}
+
+
+class RowIn(BaseModel):
+    seq: int = Field(ge=1, le=500)
+    location: str | None = Field(default=None, max_length=100)
+    vals: dict[str, float | None] = Field(default_factory=dict)
+    outcome: Literal["pass", "fail"] | None = None
+    file_id: str | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class BlockIn(BaseModel):
+    test_id: str
+    subject: str = Field(pattern=r"^[ar]:[0-9a-f-]{36}$")
+    rows: list[RowIn] = Field(max_length=500)
+
+
+class QualResultsIn(BaseModel):
+    blocks: list[BlockIn] = Field(max_length=1000)
+    source: Literal["manual", "ai"] = "manual"
+
+
+def save_blocks(call: Call, task: dict, blocks: list[dict], source: str = "manual") -> None:
+    tests = {str(t["id"]): t for t in protocol_tests(call, str(task["template_id"]))}
+    subs = {s["key"]: s for s in subjects(call, str(task["asset_id"]))}
+    for i, b in enumerate(blocks):
+        t, s = tests.get(b["test_id"]), subs.get(b["subject"])
+        if not t or not s or not qual.applies(t, s):
+            raise bad(f"blocks.{i}", "This test does not apply to this subject.")
+        keys = {p["key"] for p in t["parameters"]}
+        col, sid = ("asset_id", s["asset_id"]) if s["asset_id"] else ("room_id", s["room_id"])
+        call.tx.x(f"DELETE FROM qual_results WHERE task_id = %s AND test_id = %s::uuid AND {col} = %s::uuid", task["id"], t["id"], sid)
+        seqs = set()
+        for r in b["rows"]:
+            vals = {k: v for k, v in (r.get("vals") or {}).items() if k in keys and v is not None}
+            if not vals and not r.get("outcome") and not r.get("file_id") and not clean(r.get("notes")):
+                continue
+            if r["seq"] in seqs:
+                raise bad(f"blocks.{i}.rows", "Two rows have the same number.")
+            seqs.add(r["seq"])
+            if r.get("file_id") and not call.tx.val("SELECT 1 FROM files WHERE id = %s::uuid", r["file_id"]):
+                raise bad(f"blocks.{i}.rows", "Upload the file again.")
+            call.tx.x(f"INSERT INTO qual_results (tenant_id, task_id, test_id, {col}, seq, location, vals, outcome, file_id, notes, source)"
+                      " VALUES (%s, %s, %s::uuid, %s::uuid, %s, %s, %s::jsonb, %s, %s::uuid, %s, %s)",
+                      call.tenant_id, task["id"], t["id"], sid, r["seq"], clean(r.get("location")), json.dumps(vals),
+                      r.get("outcome") if t["result_type"] != "values" else None, r.get("file_id"), clean(r.get("notes")), source)
+
+
+@endpoint(auth="tenant_user", body=QualResultsIn)
+def put_qual_results(call: Call):
+    from .work import _require_editable, _task, task_detail
+    t = _task(call, call.path["task_id"])
+    if t["kind"] != "qualification":
+        raise bad("kind", "This is not a qualification task.")
+    _require_editable(call, t)
+    save_blocks(call, t, [b.model_dump() for b in call.body.blocks], call.body.source)
+    return task_detail(call, str(t["id"]))
+
+
+def signed_results(call: Call, task: dict) -> list[dict]:
+    return [{"test": r["code"], "subject": str(r["asset_id"] or r["room_id"]), "seq": r["seq"], "location": r["location"],
+             "vals": r["vals"], "outcome": r["outcome"], "file_id": str(r["file_id"]) if r["file_id"] else None}
+            for r in call.tx.q("SELECT q.*, t.code FROM qual_results q JOIN qual_tests t ON t.id = q.test_id WHERE q.task_id = %s"
+                               " ORDER BY t.seq, coalesce(q.asset_id, q.room_id), q.seq", task["id"])]

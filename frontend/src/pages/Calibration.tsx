@@ -1,6 +1,6 @@
 // Calibration work list: KPIs, state tabs and the tasks with their tolerance windows.
 import { useEffect, useState } from "react";
-import { LuCalendarRange, LuClipboardCheck, LuFileWarning, LuListChecks, LuShieldAlert, LuWrench, LuX } from "react-icons/lu";
+import { LuCalendarRange, LuClipboardCheck, LuDoorOpen, LuFileWarning, LuListChecks, LuShieldAlert, LuWind, LuWrench, LuX } from "react-icons/lu";
 import { CategoryIcon, Kpi } from "../components/cm";
 import { Badge, Button, Empty, LoadError, LoadingRows, PageHead, useLoad } from "../components/ui";
 import { DueWhen, TaskStateBadge, VerdictBadge, useDay, type TaskRow } from "../components/work";
@@ -31,10 +31,12 @@ function readParams() {
 
 export function CalibrationWork() { return <WorkList kind="calibration" />; }
 export function MaintenanceWork() { return <WorkList kind="pm" />; }
+export function QualificationWork() { return <WorkList kind="qualification" />; }
 
-function WorkList({ kind }: { kind: "calibration" | "pm" }) {
-  const pm = kind === "pm";
-  const base = pm ? "/maintenance" : "/calibration";
+function WorkList({ kind }: { kind: "calibration" | "pm" | "qualification" }) {
+  const ql = kind === "qualification";
+  const pm = kind === "pm" || ql;          // qualification lists like maintenance (no vendor shipping)
+  const base = ql ? "/qualification" : pm ? "/maintenance" : "/calibration";
   const { t, lang, number } = useI18n();
   const { me } = useSession();
   const day = useDay();
@@ -60,8 +62,9 @@ function WorkList({ kind }: { kind: "calibration" | "pm" }) {
   const sites = me?.sites ?? [];
   return (
     <>
-      <PageHead title={pm ? t("pmw.title") : t("cw.title")} lead={pm ? t("pmw.lead") : t("cw.lead")} actions={<>
-        <Button icon={<LuListChecks />} onClick={() => navigate(`${base}/templates`)}>{pm ? t("pmw.templates") : t("cw.templates")}</Button>
+      <PageHead title={ql ? t("qlw.title") : pm ? t("pmw.title") : t("cw.title")} lead={ql ? t("qlw.lead") : pm ? t("pmw.lead") : t("cw.lead")} actions={<>
+        <Button icon={<LuListChecks />} onClick={() => navigate(`${base}/${ql ? "protocols" : "templates"}`)}>{ql ? t("qlw.templates") : pm ? t("pmw.templates") : t("cw.templates")}</Button>
+        {ql && <Button icon={<LuDoorOpen />} onClick={() => navigate("/qualification/rooms")}>{t("qlw.rooms")}</Button>}
         <Button icon={<LuCalendarRange />} onClick={() => navigate(`/plans/${kind}`)}>{t("pmw.planLink")}</Button>
         {!pm && <Button icon={<LuShieldAlert />} onClick={() => navigate("/calibration/impacts")}>{t("cw.impacts")}</Button>}
       </>} />
@@ -80,7 +83,7 @@ function WorkList({ kind }: { kind: "calibration" | "pm" }) {
           {!pm && <button type="button" className="kpi-btn" onClick={() => pick("at_vendor")}><Kpi label={t("cw.k.at_vendor")} value={c ? number(c.at_vendor) : "–"} /></button>}
           <button type="button" className="kpi-btn" onClick={() => pick("in_progress")}><Kpi label={t("cw.k.in_progress")} value={c ? number(c.in_progress) : "–"} tone="brand" /></button>
           <button type="button" className="kpi-btn" onClick={() => pick("to_review")}><Kpi label={t("cw.k.to_review")} value={c ? number(c.to_review) : "–"} /></button>
-          <button type="button" className="kpi-btn" onClick={() => pick("oot")}><Kpi label={pm ? t("pmw.k.findings") : t("cw.k.oot")} value={c ? number(c.oot_12m) : "–"} tone={c?.oot_12m ? "warn" : undefined} /></button>
+          <button type="button" className="kpi-btn" onClick={() => pick("oot")}><Kpi label={ql ? t("qlw.k.failed") : pm ? t("pmw.k.findings") : t("cw.k.oot")} value={c ? number(c.oot_12m) : "–"} tone={c?.oot_12m ? "warn" : undefined} /></button>
           {!pm && <button type="button" className="kpi-btn" onClick={() => navigate("/calibration/impacts")}><Kpi label={t("cw.k.impacts")} value={c ? number(c.impacts_open) : "–"} tone={c?.impacts_open ? "danger" : undefined} /></button>}
         </div>
       </div>
@@ -89,7 +92,7 @@ function WorkList({ kind }: { kind: "calibration" | "pm" }) {
           <div className="seg" role="tablist" aria-label={t("cw.col.state")}>
             {STATES.filter((s) => !(pm && s === "at_vendor")).map((s) => (
               <button key={s} type="button" role="tab" aria-pressed={state === s} aria-selected={state === s} onClick={() => pick(s)}>
-                {pm && s === "oot" ? t("pmw.state.oot") : t(`cw.state.${s}` as StringKey)}
+                {ql && s === "oot" ? t("qlw.state.oot") : pm && s === "oot" ? t("pmw.state.oot") : t(`cw.state.${s}` as StringKey)}
                 {c && s in c ? <span className="subtle">{number((c as unknown as Record<string, number>)[s])}</span> : null}
               </button>
             ))}
@@ -105,7 +108,7 @@ function WorkList({ kind }: { kind: "calibration" | "pm" }) {
           {list.data && <span className="small muted">{number(list.data.total)}</span>}
         </div>
         {list.error ? <LoadError error={list.error} onRetry={list.reload} /> : list.data && list.data.items.length === 0 ? (
-          <Empty icon={pm ? <LuWrench /> : <LuClipboardCheck />} title={pm ? t("pmw.empty") : t("cw.empty")} body={pm ? t("pmw.emptyBody") : t("cw.emptyBody")} />
+          <Empty icon={ql ? <LuWind /> : pm ? <LuWrench /> : <LuClipboardCheck />} title={ql ? t("qlw.empty") : pm ? t("pmw.empty") : t("cw.empty")} body={ql ? t("qlw.emptyBody") : pm ? t("pmw.emptyBody") : t("cw.emptyBody")} />
         ) : (
           <div className="table-wrap">
             <table className="table cm-tasks">

@@ -15,7 +15,7 @@ import { AssetCalibration } from "./AssetWork";
 import { AssetRisk } from "./Risk";
 
 const FILE_KINDS = ["photo", "nameplate", "manual", "certificate", "drawing", "other"] as const;
-type Tab = "details" | "calibration" | "risk" | "maintenance" | "components" | "files" | "history" | "ai";
+type Tab = "details" | "calibration" | "risk" | "maintenance" | "qualification" | "components" | "files" | "history" | "ai";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return <div className="cm-fact"><dt>{label}</dt><dd>{children || <span className="subtle">—</span>}</dd></div>;
@@ -97,6 +97,7 @@ export function AssetPage({ assetId }: { assetId: string }) {
     ...(a.calibration_required ? [{ key: "calibration" as Tab, label: t("asset.tab.calibration") }] : []),
     ...(a.calibration_required ? [{ key: "risk" as Tab, label: t("ra.assetTab") }] : []),
     ...(a.pm_required ? [{ key: "maintenance" as Tab, label: t("asset.tab.maintenance") }] : []),
+    ...(a.qualification_required || a.qual_role === "system" || a.qual_role === "equipment" ? [{ key: "qualification" as Tab, label: t("asset.tab.qualification") }] : []),
     { key: "components", label: t("asset.tab.components"), n: a.children.length },
     { key: "files", label: t("asset.tab.files"), n: a.files.length },
     { key: "history", label: t("asset.tab.history"), n: a.history.length },
@@ -190,6 +191,7 @@ export function AssetPage({ assetId }: { assetId: string }) {
       {tab === "calibration" && <AssetCalibration asset={a} onChanged={reload} />}
       {tab === "risk" && <AssetRisk assetId={a.id} />}
       {tab === "maintenance" && <AssetCalibration key="pm" kind="pm" asset={a} onChanged={reload} />}
+      {tab === "qualification" && <AssetCalibration key="ql" kind="qualification" asset={a} onChanged={reload} />}
 
       {tab === "components" && (
         <section className="panel">

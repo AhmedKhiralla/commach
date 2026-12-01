@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   LuActivity, LuBoxes, LuBuilding2, LuCalendarRange, LuClipboardList, LuChartLine, LuSparkles, LuChevronDown, LuClipboardCheck, LuFileSpreadsheet, LuFileText,
   LuHouse, LuKeyRound, LuListTodo, LuOctagonAlert, LuLanguages, LuListChecks, LuLogOut, LuMapPin, LuMenu, LuMonitor, LuMoon, LuNetwork, LuScrollText,
-  LuSearch, LuSettings, LuShieldAlert, LuShieldCheck, LuSun, LuTags, LuTruck, LuUsers, LuWrench, LuX,
+  LuSearch, LuSettings, LuShieldAlert, LuShieldCheck, LuSun, LuTags, LuTruck, LuUsers, LuWrench, LuX, LuWind, LuDoorOpen,
 } from "react-icons/lu";
 import { useI18n } from "../lib/i18n";
 import { Link, navigate, usePath } from "../lib/router";
@@ -52,6 +52,12 @@ function groupsFor(isPlatform: boolean, isAdmin: boolean, canAudit: boolean): Na
       { to: "/maintenance/templates", label: "nav.pmTemplates", icon: <LuClipboardList /> },
       { to: "/plans/pm", label: "nav.pmPlan", icon: <LuCalendarRange /> },
     ] },
+    { title: "nav.qualification", items: [
+      { to: "/qualification", label: "nav.qlWork", icon: <LuWind /> },
+      { to: "/qualification/protocols", label: "nav.qlProtocols", icon: <LuListChecks /> },
+      { to: "/qualification/rooms", label: "nav.qlRooms", icon: <LuDoorOpen /> },
+      { to: "/plans/qualification", label: "nav.qlPlan", icon: <LuCalendarRange /> },
+    ] },
     { title: "nav.lists", items: [
       { to: "/classes", label: "nav.classes", icon: <LuTags /> },
       { to: "/vendors", label: "nav.vendors", icon: <LuTruck /> },
@@ -85,7 +91,8 @@ function FindCode() {
 }
 
 function isCurrent(path: string, to: string) {
-  if (to === "/calibration" && /^\/calibration\/(templates|impacts)/.test(path)) return false;
+  if (to === "/calibration" && /^\/calibration\/(templates|impacts|risk)/.test(path)) return false;
+  if (to === "/qualification" && /^\/qualification\/(protocols|rooms)/.test(path)) return false;
   if (to === "/maintenance" && /^\/maintenance\/templates/.test(path)) return false;
   return to === "/" ? path === "/" : path === to || path.startsWith(to + "/");
 }

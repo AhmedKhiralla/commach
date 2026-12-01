@@ -22,16 +22,20 @@ from ..perms import _roles as perm_roles
 from ..perms import EDITORS, can_edit_site, has_any, is_admin, require_master_edit, require_site, site_roles, visible_site_ids
 from .assets import TRANSITIONS, apply_status
 
-Kind = Literal["calibration", "pm"]
+Kind = Literal["calibration", "pm", "qualification"]
 PERFORMERS = {"calibration": {"qa_calibration_officer", "engineering_supervisor", "engineering_manager"},
-              "pm": {"engineering_supervisor", "engineering_manager"}}
+              "pm": {"engineering_supervisor", "engineering_manager"},
+              "qualification": {"engineering_supervisor", "engineering_manager", "qa_calibration_officer"}}
 # a maintenance technician performs work only when it is assigned to them (by name or by role)
 REVIEWERS = {"calibration": {"qa_approver", "qa_calibration_officer"},
-             "pm": {"engineering_supervisor", "engineering_manager", "qa_approver"}}
-TEMPLATE_APPROVERS = {"calibration": {"qa_approver", "qa_calibration_officer"}, "pm": {"engineering_manager", "qa_approver"}}
+             "pm": {"engineering_supervisor", "engineering_manager", "qa_approver"},
+             "qualification": {"qa_approver", "qa_calibration_officer"}}
+TEMPLATE_APPROVERS = {"calibration": {"qa_approver", "qa_calibration_officer"}, "pm": {"engineering_manager", "qa_approver"},
+                      "qualification": {"qa_approver"}}
 PLAN_REVIEWERS = {"engineering_supervisor", "engineering_manager"}
 PLAN_APPROVERS = {"qa_approver"}
-MEANING = {"calibration": ("calibration_completed", "calibration_reviewed"), "pm": ("pm_completed", "pm_checked")}
+MEANING = {"calibration": ("calibration_completed", "calibration_reviewed"), "pm": ("pm_completed", "pm_checked"),
+           "qualification": ("qualification_completed", "qualification_reviewed")}
 
 
 def settings_of(call: Call) -> dict:
@@ -72,7 +76,7 @@ class CalendarIn(BaseModel):
 class EscalationIn(BaseModel):
     accept_before_due_days: int = Field(default=7, ge=0, le=90)
     deviation_after_days: dict[Literal["critical", "major", "minor", "non_gmp"], int | None] = Field(default_factory=dict)
-    kinds: list[Kind] = Field(default_factory=lambda: ["calibration", "pm"])
+    kinds: list[Kind] = Field(default_factory=lambda: ["calibration", "pm", "qualification"])
     digest_hour: int = Field(default=7, ge=0, le=23)
 
 
@@ -81,6 +85,7 @@ class WorkSettingsIn(BaseModel):
     escalation: EscalationIn | None = None
     calibration: list[Band] = Field(min_length=1, max_length=12)
     pm: list[Band] | None = Field(default=None, max_length=12)
+    qualification: list[Band] | None = Field(default=None, max_length=12)
     due_soon_days: int = Field(default=30, ge=1, le=180)
     quarantine_on_fail: bool = True
     uncertainty_ratio_min: float = Field(default=4, ge=1, le=10)
@@ -96,7 +101,7 @@ def get_work_settings(call: Call):
 def update_work_settings(call: Call):
     b: WorkSettingsIn = call.body
     tol = {}
-    for kind, bands in (("calibration", b.calibration), ("pm", b.pm)):
+    for kind, bands in (("calibration", b.calibration), ("pm", b.pm), ("qualification", b.qualification)):
         if bands is None:
             continue
         rows = [x.model_dump() for x in bands]
@@ -205,9 +210,10 @@ TEMPLATE_SQL = """
 SELECT t.id, t.kind, t.code, t.version, t.title, t.title_ar, t.class_id, t.method_ref, t.description, t.standards_note,
        t.environment_note, t.status, t.based_on, t.approved_at, t.approved_by_name, t.source, t.updated_at,
        t.spare_parts, t.suggested_interval_value, t.suggested_interval_unit, t.est_minutes, t.source_file_id,
-       t.ai_suggestion_id, f.filename AS source_filename,
+       t.ai_suggestion_id, t.system_type, f.filename AS source_filename,
        c.code AS class_code, c.name_en AS class_name_en, c.name_ar AS class_name_ar,
-       (SELECT count(*) FROM template_items i WHERE i.template_id = t.id) AS item_count,
+       (SELECT count(*) FROM template_items i WHERE i.template_id = t.id)
+         + (SELECT count(*) FROM qual_tests q WHERE q.template_id = t.id) AS item_count,
        (SELECT count(*) FROM schedules s WHERE s.template_id = t.id AND s.active) AS schedule_count
   FROM templates t LEFT JOIN asset_classes c ON c.id = t.class_id LEFT JOIN files f ON f.id = t.source_file_id
 """
@@ -263,6 +269,9 @@ def template_detail(call: Call, tid: str) -> dict:
         raise not_found("Template")
     t["items"] = call.tx.q("SELECT id, seq, item_type, parameter, nominal, unit, tol_mode, tol_minus, tol_plus, low_limit,"
                            " high_limit, required, notes, page_ref FROM template_items WHERE template_id = %s::uuid ORDER BY seq", tid)
+    if t["kind"] == "qualification":
+        from . import qualification as qr
+        t["tests"] = qr.protocol_tests(call, tid)
     for it in t["items"]:
         lo, hi = work.limits(it)
         it["limit_low"], it["limit_high"] = lo, hi
@@ -270,7 +279,8 @@ def template_detail(call: Call, tid: str) -> dict:
     t["versions"] = call.tx.q("SELECT id, version, status, approved_at FROM templates WHERE code = %s AND kind = %s"
                               " ORDER BY version DESC", t["code"], t["kind"])
     t["can_edit"] = t["status"] == "draft" and _can_edit_templates(call)
-    t["can_approve"] = t["status"] == "draft" and has_any(call, *TEMPLATE_APPROVERS[t["kind"]]) and len(t["items"]) > 0
+    t["can_approve"] = t["status"] == "draft" and has_any(call, *TEMPLATE_APPROVERS[t["kind"]]) and \
+        len(t["tests"] if t["kind"] == "qualification" else t["items"]) > 0
     return t
 
 
@@ -366,9 +376,11 @@ def approve_template(call: Call):
         raise ApiError(409, "approved", "This version is already approved.")
     if not has_any(call, *TEMPLATE_APPROVERS[t["kind"]]):
         raise ApiError(403, "forbidden", "Only a QA approver or the QA calibration officer can approve calibration templates."
-                       if t["kind"] == "calibration" else "Only the engineering manager or a QA approver can approve maintenance checklists.")
-    if not t["items"]:
-        raise ApiError(422, "empty", "Add the points before approving the template.")
+                       if t["kind"] == "calibration" else "Only a QA approver can approve qualification protocols."
+                       if t["kind"] == "qualification" else "Only the engineering manager or a QA approver can approve maintenance checklists.")
+    qualification = t["kind"] == "qualification"
+    if not (t["tests"] if qualification else t["items"]):
+        raise ApiError(422, "empty", "Add the tests before approving the protocol." if qualification else "Add the points before approving the template.")
     b: SignIn = call.body
     label = f"{t['code']} v{t['version']}"
     signer = esign.verify_signer(call, b.email, b.password, entity="template", record_id=tid, label=label,
@@ -378,7 +390,12 @@ def approve_template(call: Call):
                                                               "tol_minus", "tol_plus", "low_limit", "high_limit", "required")}
                                          for it in t["items"]],
                                "spare_parts": t["spare_parts"],
-                               "interval": [t["suggested_interval_value"], t["suggested_interval_unit"]]})
+                               "interval": [t["suggested_interval_value"], t["suggested_interval_unit"]],
+                               **({"system_type": t["system_type"],
+                                   "tests": [{k: x[k] for k in ("seq", "code", "name", "level", "state", "grades", "unidirectional_only",
+                                                                 "locations", "n_locations", "result_type", "parameters", "evidence",
+                                                                 "method_ref", "required")} for x in t["tests"]]}
+                                  if qualification else {})})
     sig = esign.record(call, signer=signer, entity="template", record_id=tid, label=label, meaning="template_approved",
                        rhash=rhash, reason=b.reason)
     old = call.tx.q("SELECT id FROM templates WHERE code = %s AND kind = %s AND status = 'approved'", t["code"], t["kind"])
@@ -403,9 +420,13 @@ def new_version(call: Call):
     nid = str(call.tx.val(
         "INSERT INTO templates (tenant_id, kind, code, version, title, title_ar, class_id, method_ref, description,"
         " standards_note, environment_note, based_on, spare_parts, suggested_interval_value, suggested_interval_unit,"
-        " est_minutes, source_file_id) SELECT tenant_id, kind, code, %s, title, title_ar, class_id,"
+        " est_minutes, source_file_id, system_type) SELECT tenant_id, kind, code, %s, title, title_ar, class_id,"
         " method_ref, description, standards_note, environment_note, id, spare_parts, suggested_interval_value,"
-        " suggested_interval_unit, est_minutes, source_file_id FROM templates WHERE id = %s RETURNING id", v, t["id"]))
+        " suggested_interval_unit, est_minutes, source_file_id, system_type FROM templates WHERE id = %s RETURNING id", v, t["id"]))
+    call.tx.x("INSERT INTO qual_tests (tenant_id, template_id, seq, code, name, name_ar, level, state, grades, unidirectional_only,"
+              " locations, n_locations, result_type, parameters, evidence, method_ref, required, notes) SELECT tenant_id, %s::uuid,"
+              " seq, code, name, name_ar, level, state, grades, unidirectional_only, locations, n_locations, result_type, parameters,"
+              " evidence, method_ref, required, notes FROM qual_tests WHERE template_id = %s", nid, t["id"])
     call.tx.x("INSERT INTO template_items (tenant_id, template_id, seq, item_type, parameter, nominal, unit, tol_mode,"
               " tol_minus, tol_plus, low_limit, high_limit, required, notes, page_ref) SELECT tenant_id, %s::uuid, seq, item_type,"
               " parameter, nominal, unit, tol_mode, tol_minus, tol_plus, low_limit, high_limit, required, notes, page_ref"
@@ -499,7 +520,7 @@ def create_task(call: Call, s: dict, due: dt.date) -> dict:
     """The open task for a schedule's next due date (moved off weekends and closures by the working calendar)."""
     due = work.working_day(due, settings_of(call), s["kind"])
     start, end = work.window(due, _schedule_dict(s), settings_of(call))
-    prefix = "CAL" if s["kind"] == "calibration" else "PM"
+    prefix = {"calibration": "CAL", "pm": "PM", "qualification": "QL"}[s["kind"]]
     number = call.tx.val("SELECT cm_next_number(%s::uuid, %s, 4)", call.tenant_id, prefix)
     return call.tx.one(
         "INSERT INTO tasks (tenant_id, site_id, asset_id, schedule_id, kind, number, template_id, due_date, window_start,"
@@ -542,6 +563,9 @@ def create_schedules(call: Call):
                        " AND (kind = 'calibration' OR template_id IS NOT DISTINCT FROM %s::uuid)", a["id"], b.kind, b.template_id):
             skipped.append({"code": a["code"], "reason": "exists"})
             continue
+        if b.kind == "qualification":
+            from .qualification import check_interval
+            check_interval(call, str(a["id"]), b.interval_value, b.interval_unit)
         first = b.first_due or (work.add_interval(b.last_done, b.interval_value, b.interval_unit) if b.last_done else t0)
         first = first + dt.timedelta(days=i * b.stagger_days) if b.stagger_days else first
         s = call.tx.one(
@@ -560,6 +584,8 @@ def create_schedules(call: Call):
             call.tx.x("UPDATE assets SET calibration_required = true WHERE id = %s", a["id"])
         if b.kind == "pm" and not a["pm_required"]:
             call.tx.x("UPDATE assets SET pm_required = true WHERE id = %s", a["id"])
+        if b.kind == "qualification":
+            call.tx.x("UPDATE assets SET qualification_required = true WHERE id = %s AND NOT qualification_required", a["id"])
         task = create_task(call, s, first)
         created.append({"asset_id": a["id"], "code": a["code"], "schedule_id": s["id"], "task": task})
     return {"created": created, "skipped": skipped}
@@ -580,6 +606,9 @@ def update_schedule(call: Call):
     reason_for_change(call, data.pop("reason", None))
     merged = {**s, **data}
     _validate_schedule(call, merged, s["kind"])
+    if s["kind"] == "qualification" and ("interval_value" in data or "interval_unit" in data):
+        from .qualification import check_interval
+        check_interval(call, str(s["asset_id"]), merged["interval_value"], merged["interval_unit"])
     nd = data.pop("next_due", None)
     for col in ("template_id", "vendor_id", "responsible_user_id"):
         if col in data:
@@ -806,7 +835,7 @@ def released(call: Call, t: dict) -> bool:
 
 def _require_released(call: Call, t: dict) -> None:
     if not released(call, t):
-        raise ApiError(409, "not_released", f"The {t['due_date'].year} {'calibration' if t['kind'] == 'calibration' else 'maintenance'}"
+        raise ApiError(409, "not_released", f"The {t['due_date'].year} {({'calibration': 'calibration', 'qualification': 'requalification'}).get(t['kind'], 'maintenance')}"
                        " plan of this site is not approved yet, so this task is not released.")
 
 
@@ -843,6 +872,10 @@ def task_detail(call: Call, tid: str) -> dict:
             r["page_ref"], r["item_notes"] = (it["page_ref"], it["notes"]) if it else (None, None)
     t["results"] = results
     t["verdict_preview"] = (work.verdict(results) if t["kind"] == "calibration" else work.pm_verdict(results)) if results else None
+    if t["kind"] == "qualification":
+        from .qualification import grid
+        t["qual"] = grid(call, t)
+        t["verdict_preview"] = t["qual"]["verdict_preview"]
     t["parts"] = call.tx.q("SELECT id, name, part_no, qty, unit, notes FROM task_parts WHERE task_id = %s::uuid ORDER BY created_at", tid)
     t["standards"] = call.tx.q("SELECT * FROM task_standards WHERE task_id = %s::uuid ORDER BY created_at", tid)
     t["standard_options"] = standard_options(call, str(t["site_id"]), t0)
@@ -1094,11 +1127,21 @@ def complete_task(call: Call):
         problems.append("performed_date")
     points = [r for r in results if r["item_type"] == "point"]
     cal = t["kind"] == "calibration"
+    qualif = t["kind"] == "qualification"
+    qgrid = None
     if cal and not points:
         problems.append("results")
     if any(r["as_found"] is None for r in points):
         problems.append("as_found")
-    if not cal:
+    if qualif:
+        from .qualification import grid, signed_results
+        qgrid = grid(call, t)
+        if not qgrid["blocks"]:
+            problems.append("qual_no_tests")
+        for k in ("missing", "too_few_locations", "evidence_missing"):
+            if qgrid["counts"][k]:
+                problems.append(f"qual_{k}")
+    elif not cal:
         if not results:
             problems.append("checklist")
         elif work.pm_verdict(results) is None:
@@ -1117,7 +1160,8 @@ def complete_task(call: Call):
             problems.append(f"standard_invalid:{s['std_code']}")
     if problems:
         raise ApiError(422, "incomplete", "The record is not complete yet.", extra={"problems": problems})
-    v = (work.verdict(results) if points else "pass") if cal else work.pm_verdict(results)
+    v = ((work.verdict(results) if points else "pass") if cal else qgrid["verdict_preview"] if qualif
+         else work.pm_verdict(results))
     a = call.tx.one("SELECT * FROM assets WHERE id = %s", t["asset_id"])
     meaning = MEANING[t["kind"]][0]
     parts = call.tx.q("SELECT name, part_no, qty, unit FROM task_parts WHERE task_id = %s::uuid ORDER BY created_at", tid)
@@ -1129,6 +1173,7 @@ def complete_task(call: Call):
                                        "uncertainty", "value_text", "file_id", "ok_found", "ok_left")} for r in results],
         "parts": parts,
         "standards": [{k: s[k] for k in ("description", "cert_ref", "valid_until")} for s in standards],
+        **({"qualification": signed_results(call, t)} if qualif else {}),
         "verdict": v})
     sig = esign.record(call, signer=signer, entity="task", record_id=tid, label=t["number"], meaning=meaning,
                        rhash=rhash, reason=b.reason)
@@ -1158,7 +1203,7 @@ def complete_task(call: Call):
             nxt = create_task(call, s, due)
     impact = None
     oot_dev = None
-    if cal and work.is_oot(v):
+    if (cal or qualif) and work.is_oot(v):
         impact = open_impact(call, t, a)
         if a["gmp_criticality"] in st.get("deviation_on_oot", []):
             oot_dev = open_oot_deviation(call, t, a, v, impact)
@@ -1176,11 +1221,14 @@ def open_oot_deviation(call: Call, t: dict, a: dict, verdict: str, impact: dict)
     from .. import notify
     num = notify._number(call.tx, call.tenant_id, "DEV", 3)
     result = {"adjusted": "out of tolerance as found and adjusted", "fail": "failed (out of tolerance, not adjusted)"}[verdict]
+    what = "Calibration"
+    if t["kind"] == "qualification":
+        what, result = "Qualification", "failed: one or more tests are outside their acceptance criteria"
     d = call.tx.one(
         "INSERT INTO deviations (tenant_id, site_id, asset_id, task_id, number, title, description, kind, impact_id)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, 'oot', %s) RETURNING id, number",
         call.tenant_id, t["site_id"], t["asset_id"], t["id"], num, f"Out of tolerance: {t['number']} of {a['code']}",
-        f"Calibration {t['number']} of {a['code']} {a['name_en']} (GMP criticality {a['gmp_criticality']}) performed"
+        f"{what} {t['number']} of {a['code']} {a['name_en']} (GMP criticality {a['gmp_criticality']}) performed"
         f" {t['performed_date']:%d %b %Y}: {result}. Impact assessment {impact['number']} covers the results"
         + (f" since {impact['period_from']:%d %b %Y}." if impact["period_from"] else " since the instrument came into use.")
         + " Raised automatically by the company's out-of-tolerance rule.", impact["id"])
@@ -1479,7 +1527,7 @@ def _plan_args(call: Call) -> tuple[str, str, int]:
     if not site_id:
         raise bad("site_id", "Choose a site.")
     kind = q.get("kind", "calibration")
-    if kind not in ("calibration", "pm"):
+    if kind not in ("calibration", "pm", "qualification"):
         raise bad("kind", "Choose calibration or maintenance.")
     try:
         year = int(q.get("year") or today(call).year)

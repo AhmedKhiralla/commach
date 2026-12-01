@@ -259,7 +259,7 @@ def _location_path(call: Call, location_id) -> list[dict]:
 
 def asset_detail(call: Call, aid: str) -> dict:
     a = call.tx.one(
-        "SELECT a.*, c.code AS class_code, c.name_en AS class_name_en, c.name_ar AS class_name_ar, c.category,"
+        "SELECT a.*, c.code AS class_code, c.name_en AS class_name_en, c.name_ar AS class_name_ar, c.category, c.qual_role,"
         "       s.code AS site_code, s.name AS site_name, g.name AS group_name,"
         "       p.code AS parent_code, p.name_en AS parent_name_en, p.name_ar AS parent_name_ar,"
         "       ln.code AS line_code, ln.name_en AS line_name_en, ln.name_ar AS line_name_ar,"

@@ -109,5 +109,11 @@ Instrument risk assessments (after the pilot readiness work, asked for by the pi
 QA-signed assessment per instrument with severity × occurrence × detectability, the GMP criticality and calibration
 interval it justifies, the critical parameters, review flags and a PDF report.
 
+Utilities and cleanroom requalification (asked for by the pilot customer), in three steps:
+1. Data model, rooms, protocol library and editor, schedules with the Annex 1 interval rule, results grid and
+   evaluation, completion, impact assessment and deviation — released.
+2. AI reading of contractor reports into the grid, the qualification report PDF, demo data.
+3. AI review of smoke-study videos, risk assessments for rooms and systems, trends in Results analysis.
+
 Possible next steps: breakdown work orders (EN003 breakdown note), building checklists (EN004), single sign-on across
 Comp11 Labs products, and spare-parts stock.

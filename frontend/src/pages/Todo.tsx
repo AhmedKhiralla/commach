@@ -14,7 +14,7 @@ import type { StringKey } from "../lib/strings";
 import type { Category } from "../lib/types";
 
 interface TodoTask {
-  id: string; number: string; kind: "calibration" | "pm"; site_id: string; asset_id: string; due_date: string; window_start: string | null;
+  id: string; number: string; kind: "calibration" | "pm" | "qualification"; site_id: string; asset_id: string; due_date: string; window_start: string | null;
   window_end: string; status: "open" | "in_progress" | "at_vendor" | "completed" | "cancelled"; accepted_at: string | null; overdue: boolean;
   asset_code: string; asset_name_en: string; asset_name_ar: string | null; site_code: string; template_title: string | null;
   vendor_name: string | null; plan_status: string | null; reschedule_status: string | null; delegated?: boolean;

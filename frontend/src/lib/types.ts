@@ -83,6 +83,7 @@ export interface Asset {
   manufacturer: string | null; model: string | null; serial_no: string | null; asset_tag: string | null; capacity: string | null;
   range_min: number | null; range_max: number | null; unit: string | null; resolution: string | null; accuracy: string | null;
   gmp_criticality: Criticality; calibration_required: boolean; pm_required: boolean; is_portable: boolean;
+  qualification_required?: boolean; qual_role?: "system" | "room" | "filter" | "equipment" | "point" | null;
   status: AssetStatus; status_note: string | null; status_changed_at: string | null; install_date: string | null;
   warranty_until: string | null; supplier_vendor_id: string | null; service_vendor_id: string | null;
   photo_file_id: string | null; nameplate_file_id: string | null; external_ref: string | null; notes: string | null;

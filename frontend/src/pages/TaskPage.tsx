@@ -1,5 +1,6 @@
 // One calibration task: accept, send to the vendor, record readings and standards, read the certificate with AI,
 // complete and sign, review (four eyes), cancel.
+import { QualGrid, toBody as qualBody, toEdit as qualEdit, validGrid, type EditState, type QGrid } from "../components/QualGrid";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   LuArrowLeft, LuCalendarClock, LuCheck, LuCircleCheck, LuCircleX, LuFileText, LuHandshake, LuPlus, LuSave, LuSignature, LuSparkles,
@@ -62,6 +63,7 @@ interface Task extends TaskRow {
   needs_acceptance: boolean; next_task?: { id: string; number: string; due_date: string } | null;
   impact_created?: { id: string; number: string } | null;
   deviation_created?: { id: string; number: string } | null;
+  qual?: QGrid;
 }
 interface CertCheck { key: string; status: "ok" | "warn" | "fail"; values: Record<string, unknown> }
 interface CertOut {
@@ -155,6 +157,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
   const [ai, setAi] = useState<CertOut | null>(null);
   const [aiApplied, setAiApplied] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [qedit, setQedit] = useState<EditState>({});
+  const [qdirty, setQdirty] = useState(false);
   const [dialog, setDialog] = useState<null | "complete" | "send" | "review" | "cancel" | "reschedule" | "reschedule-pp">(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -167,6 +171,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
     setParts((x.parts ?? []).map((p) => ({ name: p.name, part_no: s(p.part_no), qty: s(p.qty), unit: s(p.unit), notes: s(p.notes) })));
     setCert(x.certificate);
     setDirty(false);
+    if (x.qual) setQedit(qualEdit(x.qual, x.perms.edit));
+    setQdirty(false);
   };
   useEffect(() => { if (task) load(task); }, [task]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -182,6 +188,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
   }, [cert?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isPm = task?.kind === "pm";
+  const isQ = task?.kind === "qualification";
   const verdict = useMemo(() => (isPm ? pmVerdictOf(rows) : verdictOf(rows)), [rows, isPm]);
   if (error) return <div className="panel"><LoadError error={error} onRetry={reload} /></div>;
   if (!task) return <div className="panel"><div className="panel-body"><div className="skeleton" style={{ width: "40%" }} /></div></div>;
@@ -200,11 +207,15 @@ export function TaskPage({ taskId }: { taskId: string }) {
     standards: stds.filter((y) => y.standard_asset_id || y.description),
     parts: parts.filter((p) => p.name.trim()).map((p) => ({ name: p.name.trim(), part_no: p.part_no || null, qty: n(p.qty) ?? 1, unit: p.unit || null, notes: p.notes || null })),
   });
-  const valid = rows.every((r) => okNum(r.as_found) && okNum(r.as_left) && okNum(r.uncertainty) && okNum(r.nominal) && okNum(r.low_limit) && okNum(r.high_limit))
+  const valid = (!isQ || validGrid(qedit)) && rows.every((r) => okNum(r.as_found) && okNum(r.as_left) && okNum(r.uncertainty) && okNum(r.nominal) && okNum(r.low_limit) && okNum(r.high_limit))
     && okNum(rec.man_hours) && parts.every((p) => okNum(p.qty));
   const save = async (quiet = false) => {
     setSaving(true); setErr(null);
-    try { const out = await put<Task>(`/api/tasks/${x.id}/results`, body()); setData(out); if (!quiet) toast(t("task.saved")); return out; }
+    try {
+      let out = await put<Task>(`/api/tasks/${x.id}/results`, body());
+      if (isQ && x.qual && qdirty) out = await put<Task>(`/api/tasks/${x.id}/qual-results`, qualBody(x.qual, qedit));
+      setData(out); if (!quiet) toast(t("task.saved")); return out;
+    }
     catch (e) { setErr(errorText(e, t)); throw e; }
     finally { setSaving(false); }
   };
@@ -266,18 +277,23 @@ export function TaskPage({ taskId }: { taskId: string }) {
   };
 
   const complete = async (v: { email: string; password: string; reason: string }) => {
-    if (dirty) await save(true);
+    if (dirty || qdirty) await save(true);
     const out = await post<Task>(`/api/tasks/${x.id}/complete`, { ...v, reason: v.reason || null, ai_suggestion_id: aiApplied });
     setData(out); setAi(null);
-    toast(isPm ? t("pmt.signedDone", { name: me?.user.full_name ?? "" }) : t("task.signed", { name: me?.user.full_name ?? "" }));
+    toast(isPm ? t("pmt.signedDone", { name: me?.user.full_name ?? "" }) : isQ ? t("qlt.signed", { name: me?.user.full_name ?? "" })
+      : t("task.signed", { name: me?.user.full_name ?? "" }));
     if (out.impact_created) toast(out.deviation_created ? t("task.impactDevNew", { number: out.impact_created.number, dev: out.deviation_created.number })
       : t("task.impactNew", { number: out.impact_created.number }));
   };
 
   const name = nameOf(x.asset, lang);
-  const vk = (v: string) => (isPm ? `verdict.pm.${v}` : `verdict.${v}`) as StringKey;
-  const L = isPm ? { complete: t("pmt.complete"), review: t("pmt.review"), back: t("pmt.back") } : { complete: t("task.complete"), review: t("task.review"), back: t("task.back") };
-  const base = isPm ? "/maintenance" : "/calibration";
+  const vk = (v: string) => (isPm ? `verdict.pm.${v}` : isQ ? `verdict.ql.${v}` : `verdict.${v}`) as StringKey;
+  const L = isPm ? { complete: t("pmt.complete"), review: t("pmt.review"), back: t("pmt.back") }
+    : isQ ? { complete: t("qlt.complete"), review: t("qlt.review"), back: t("qlt.back") }
+    : { complete: t("task.complete"), review: t("task.review"), back: t("task.back") };
+  const base = isPm ? "/maintenance" : isQ ? "/qualification" : "/calibration";
+  const anyDirty = dirty || qdirty;
+  const shownVerdict = x.status === "completed" ? x.verdict : isQ ? x.qual?.verdict_preview ?? null : verdict;
   const lo = (r: Row) => r.low_limit, hi = (r: Row) => r.high_limit;
   const usedStd = new Set(stds.map((y) => y.standard_asset_id).filter(Boolean));
   const checkMsg = (c: CertCheck) => {
@@ -331,17 +347,17 @@ export function TaskPage({ taskId }: { taskId: string }) {
           {edit && x.perms.ai && me?.tenant?.ai.certificate && (
             <Button icon={<LuSparkles />} busy={busy === "ai"} onClick={readCert}>{busy === "ai" ? t("task.readingCert") : t("task.readCert")}</Button>
           )}
-          {edit && <Button icon={<LuSave />} busy={saving} disabled={!dirty || !valid} onClick={() => save().catch(() => {})}>{t("task.save")}</Button>}
+          {edit && <Button icon={<LuSave />} busy={saving} disabled={!anyDirty || !valid} onClick={() => save().catch(() => {})}>{t("task.save")}</Button>}
           {x.perms.complete && <Button variant="primary" icon={<LuSignature />} disabled={!valid} onClick={() => setDialog("complete")}>{L.complete}</Button>}
           {x.perms.review && <Button variant="primary" icon={<LuSignature />} onClick={() => setDialog("review")}>{L.review}</Button>}
           {x.perms.reschedule && <Button variant="ghost" icon={<LuCalendarClock />} onClick={() => setDialog("reschedule")}>{t("rs.title")}</Button>}
           {x.perms.cancel && x.status !== "at_vendor" && <Button variant="ghost" icon={<LuX />} onClick={() => setDialog("cancel")}>{t("task.cancel")}</Button>}
-          {!edit && <PrintFormButton source={isPm ? "pm_record" : "calibration_record"} params={{ task_id: x.id }} />}
+          {!edit && !isQ && <PrintFormButton source={isPm ? "pm_record" : "calibration_record"} params={{ task_id: x.id }} />}
         </div>
       </div>
 
       {err && <Notice tone="danger">{err}</Notice>}
-      {!x.released && !closed && <Notice tone="warn">{t(isPm ? "pmt.notReleased" : "pmt.notReleasedCal", { year: x.due_date.slice(0, 4) })}{" "}
+      {!x.released && !closed && <Notice tone="warn">{t(isPm ? "pmt.notReleased" : isQ ? "qlt.notReleased" : "pmt.notReleasedCal", { year: x.due_date.slice(0, 4) })}{" "}
         <Link to={`/plans/${x.kind}?year=${x.due_date.slice(0, 4)}&site_id=${x.site_id}`}>{t("pmt.openPlan")}</Link></Notice>}
       {x.released && x.needs_acceptance && <Notice>{t("task.acceptHint")}</Notice>}
       {x.overdue && !isPm && <Notice tone="danger">{t("task.overdueNotice", { date: day(x.window_end) })}</Notice>}
@@ -379,7 +395,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
           </ul>
         </section>
       )}
-      {x.next_task && <Notice tone="ok">{t(isPm ? "pmt.nextCreated" : "task.nextCreated", { date: day(x.next_task.due_date), number: x.next_task.number })}</Notice>}
+      {x.next_task && <Notice tone="ok">{t(isPm ? "pmt.nextCreated" : isQ ? "qlt.nextCreated" : "task.nextCreated", { date: day(x.next_task.due_date), number: x.next_task.number })}</Notice>}
 
       <div className="cm-task-grid">
         <div className="stack">
@@ -391,14 +407,14 @@ export function TaskPage({ taskId }: { taskId: string }) {
                 <TextField label={t("task.performed_by")} value={rec.performed_by_name} onChange={(v) => setR("performed_by_name", v)} disabled={!edit} maxLength={160} />
                 {isPm && <TextField label={t("pmt.manHours")} inputMode="decimal" dir="ltr" value={rec.man_hours} onChange={(v) => setR("man_hours", v)} disabled={!edit}
                   error={okNum(rec.man_hours) ? undefined : " "} hint={x.template?.est_minutes ? t("pmt.est", { n: x.template.est_minutes }) : undefined} />}
-                {!isPm && <><TextField label={t("task.certificate_no")} value={rec.certificate_no} onChange={(v) => setR("certificate_no", v)} disabled={!edit} maxLength={120} />
-                <TextField label={t("task.env_temperature")} value={rec.env_temperature} onChange={(v) => setR("env_temperature", v)} disabled={!edit} maxLength={40} placeholder={t("task.envTempPh")} />
-                <TextField label={t("task.env_humidity")} value={rec.env_humidity} onChange={(v) => setR("env_humidity", v)} disabled={!edit} maxLength={40} placeholder={t("task.envHumPh")} />
+                {!isPm && <><TextField label={isQ ? t("qlt.reportNo") : t("task.certificate_no")} value={rec.certificate_no} onChange={(v) => setR("certificate_no", v)} disabled={!edit} maxLength={120} />
+                {!isQ && <><TextField label={t("task.env_temperature")} value={rec.env_temperature} onChange={(v) => setR("env_temperature", v)} disabled={!edit} maxLength={40} placeholder={t("task.envTempPh")} />
+                <TextField label={t("task.env_humidity")} value={rec.env_humidity} onChange={(v) => setR("env_humidity", v)} disabled={!edit} maxLength={40} placeholder={t("task.envHumPh")} /></>}
                 <div className="field">
-                  <span className="field-label">{t("task.certificate")}{x.certificate_required ? " *" : ""}</span>
+                  <span className="field-label">{isQ ? t("qlt.report") : t("task.certificate")}{x.certificate_required ? " *" : ""}</span>
                   <div className="row wrap" style={{ gap: 6 }}>
                     {cert && <a className="file-chip" href={`/api/files/${cert.id}/content`}><LuFileText aria-hidden />{cert.filename}</a>}
-                    {edit && <Button size="sm" icon={<LuUpload />} busy={busy === "upload"} onClick={() => fileRef.current?.click()}>{t("task.uploadCert")}</Button>}
+                    {edit && <Button size="sm" icon={<LuUpload />} busy={busy === "upload"} onClick={() => fileRef.current?.click()}>{isQ ? t("qlt.uploadReport") : t("task.uploadCert")}</Button>}
                     {!cert && !edit && <span className="subtle">—</span>}
                   </div>
                   <input ref={fileRef} type="file" hidden accept="application/pdf,image/*" capture="environment"
@@ -412,7 +428,10 @@ export function TaskPage({ taskId }: { taskId: string }) {
             </div>
           </section>
 
-          {isPm ? <>
+          {isQ && x.qual ? <>
+            {qdirty && <Notice>{t("qg.unsaved")}</Notice>}
+            <QualGrid grid={x.qual} edit={edit} value={qedit} onChange={(e) => { setQedit(e); setQdirty(true); }} />
+          </> : isPm ? <>
             <PmChecklist rows={rows} edit={edit} template={x.template} onChange={(r) => { setRows(r); setDirty(true); }} />
             <PmParts parts={parts} edit={edit} suggested={x.template?.spare_parts ?? []} onChange={(p) => { setParts(p); setDirty(true); }} />
           </> : <>
@@ -525,14 +544,14 @@ export function TaskPage({ taskId }: { taskId: string }) {
         </div>
 
         <aside className="stack">
-          <section className={`panel cm-verdict ${isPm && (x.status === "completed" ? x.verdict : verdict) === "fail" ? "adjusted" : (x.status === "completed" ? x.verdict : verdict) ?? "none"}`}>
+          <section className={`panel cm-verdict ${isPm && shownVerdict === "fail" ? "adjusted" : shownVerdict ?? "none"}`}>
             <div className="panel-body">
               <span className="small muted">{t("task.verdict")}</span>
-              {(x.status === "completed" ? x.verdict : verdict)
-                ? <strong className="v">{t(vk((x.status === "completed" ? x.verdict : verdict) as string))}</strong>
+              {shownVerdict
+                ? <strong className="v">{t(vk(shownVerdict as string))}</strong>
                 : <span className="subtle">{t("task.verdictPending")}</span>}
-              {x.signature && <SigLine sig={x.signature} label={isPm ? t("pmt.signedDone", { name: x.signature.user_name }) : t("task.signed", { name: x.signature.user_name })} />}
-              {x.review_signature && <SigLine sig={x.review_signature} label={isPm ? t("pmt.signedChecked", { name: x.review_signature.user_name }) : t("task.reviewed", { name: x.review_signature.user_name })} />}
+              {x.signature && <SigLine sig={x.signature} label={isPm ? t("pmt.signedDone", { name: x.signature.user_name }) : isQ ? t("qlt.signed", { name: x.signature.user_name }) : t("task.signed", { name: x.signature.user_name })} />}
+              {x.review_signature && <SigLine sig={x.review_signature} label={isPm ? t("pmt.signedChecked", { name: x.review_signature.user_name }) : isQ ? t("qlt.reviewed", { name: x.review_signature.user_name }) : t("task.reviewed", { name: x.review_signature.user_name })} />}
               {x.ai && <p className="small subtle"><LuSparkles aria-hidden /> {x.ai.model}{x.ai.changed_fields && Object.keys(x.ai.changed_fields).length
                 ? ` · ${t("asset.ai.changed", { fields: Object.keys(x.ai.changed_fields).join(", ") })}` : ` · ${t("asset.ai.unchanged")}`}</p>}
             </div>
@@ -577,7 +596,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
 
           <RescheduleHistory items={x.reschedules} me={me?.user.id ?? ""} onChanged={reload} />
           <section className="panel">
-            <div className="panel-head"><h3>{isPm ? t("pmt.previous") : t("task.previous")}</h3></div>
+            <div className="panel-head"><h3>{isPm ? t("pmt.previous") : isQ ? t("qlt.previous") : t("task.previous")}</h3></div>
             {x.previous.length === 0 ? <div className="panel-body small subtle">{t("task.noPrevious")}</div> : (
               <ul className="cm-prev">
                 {x.previous.map((p) => (
@@ -594,9 +613,11 @@ export function TaskPage({ taskId }: { taskId: string }) {
       </div>
 
       {dialog === "complete" && (
-        <SignDialog title={`${L.complete} · ${x.number}`} meaning={isPm ? "pm_completed" : "calibration_completed"} onClose={() => setDialog(null)} onSign={complete}>
-          <div className={`cm-verdict-line ${verdict ?? ""}`}>{t("task.verdict")}: <strong>{verdict ? t(vk(verdict)) : t("task.verdictPending")}</strong></div>
-          {verdict === "fail" && <Notice tone={isPm ? "warn" : "danger"}>{isPm ? t("pmt.findingsNotice") : t("task.failNotice")}</Notice>}
+        <SignDialog title={`${L.complete} · ${x.number}`} meaning={isPm ? "pm_completed" : isQ ? "qualification_completed" : "calibration_completed"} onClose={() => setDialog(null)} onSign={complete}>
+          {(() => { const dv = isQ ? (qdirty ? null : shownVerdict) : verdict; return <>
+          <div className={`cm-verdict-line ${dv ?? ""}`}>{t("task.verdict")}: <strong>{dv ? t(vk(dv)) : isQ && qdirty ? t("qg.unsaved") : t("task.verdictPending")}</strong></div>
+          {dv === "fail" && <Notice tone={isPm ? "warn" : "danger"}>{isPm ? t("pmt.findingsNotice") : isQ ? t("qlt.failNotice") : t("task.failNotice")}</Notice>}
+          </>; })()}
           {verdict === "adjusted" && <Notice tone="warn">{t("task.adjNotice")}</Notice>}
           {aiApplied && <p className="small muted"><LuSparkles aria-hidden /> {t("task.aiRecorded")}</p>}
         </SignDialog>
@@ -610,7 +631,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
           onSign={async (v) => { setData(await post<Task>(`/api/tasks/${x.id}/send`, { ...v, reason: v.reason || null })); toast(t("task.sentToast")); }} />
       )}
       {dialog === "review" && (
-        <SignDialog title={`${L.review} · ${x.number}`} meaning={isPm ? "pm_checked" : "calibration_reviewed"} onClose={() => setDialog(null)}
+        <SignDialog title={`${L.review} · ${x.number}`} meaning={isPm ? "pm_checked" : isQ ? "qualification_reviewed" : "calibration_reviewed"} onClose={() => setDialog(null)}
           onSign={async (v) => { setData(await post<Task>(`/api/tasks/${x.id}/review`, { ...v, reason: v.reason || null })); }} />
       )}
       {dialog === "cancel" && (

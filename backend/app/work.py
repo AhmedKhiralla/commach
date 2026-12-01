@@ -41,17 +41,23 @@ TOLERANCE_DEFAULTS: dict[str, list[dict]] = {
         {"up_to_days": 366, "before_value": 1, "before_unit": "month", "after_value": 1, "after_unit": "month"},
         {"up_to_days": None, "before_value": 10, "before_unit": "percent", "after_value": 10, "after_unit": "percent"},
     ],
+    # requalification: may be done a little early, must not be late beyond the window (Annex 1 maximum intervals)
+    "qualification": [
+        {"up_to_days": 92, "before_value": 2, "before_unit": "week", "after_value": 1, "after_unit": "week"},
+        {"up_to_days": 183, "before_value": 1, "before_unit": "month", "after_value": 2, "after_unit": "week"},
+        {"up_to_days": None, "before_value": 1, "before_unit": "month", "after_value": 1, "after_unit": "month"},
+    ],
 }
 
 # Working calendar: due dates of the chosen kinds never fall on a weekend day or a closure (holidays, shutdowns,
 # Ramadan if the site does no planned maintenance then). weekend uses Python weekdays: Monday 0 ... Friday 4, Saturday 5.
-CALENDAR_DEFAULTS = {"weekend": [4], "closures": [], "shift": "earlier", "kinds": ["pm"]}
+CALENDAR_DEFAULTS = {"weekend": [4], "closures": [], "shift": "earlier", "kinds": ["pm", "qualification"]}
 
 # Escalation: level 1 when a task is not accepted N days before it is due and on the due date (assignees and their
 # supervisors); level 2 when the tolerance window ends (department head and QA); level 3 N days later by GMP
 # criticality (site head, with a deviation record). None = no level 3 for that criticality.
 ESCALATION_DEFAULTS = {"accept_before_due_days": 7, "deviation_after_days": {"critical": 0, "major": 7, "minor": 14, "non_gmp": None},
-                       "kinds": ["calibration", "pm"], "digest_hour": 7}
+                       "kinds": ["calibration", "pm", "qualification"], "digest_hour": 7}
 
 WORK_DEFAULTS = {
     "tolerance": TOLERANCE_DEFAULTS,
@@ -73,7 +79,7 @@ def effective_settings(stored: dict | None) -> dict:
         elif k == "escalation" and isinstance(v, dict):
             out["escalation"] = {**ESCALATION_DEFAULTS, **{x: v[x] for x in ESCALATION_DEFAULTS if x in v}}
         elif k == "tolerance" and isinstance(v, dict):
-            for kind in ("calibration", "pm"):
+            for kind in ("calibration", "pm", "qualification"):
                 if isinstance(v.get(kind), list) and v[kind]:
                     out["tolerance"][kind] = v[kind]
         elif k in WORK_DEFAULTS:

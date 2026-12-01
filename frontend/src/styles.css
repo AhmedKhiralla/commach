@@ -1963,3 +1963,22 @@ a.cm-tree-name:hover { color: var(--brand); text-decoration: underline; }
 .cm-ra-params th:nth-child(3) { width: 8%; } .cm-ra-params th:nth-child(4) { width: 13%; }
 .cm-ra-params th:nth-child(7) { width: 44px; }
 @media (max-width: 640px) { .cm-ra-result { grid-template-columns: 1fr; } }
+
+/* qualification results grid */
+.cm-qg-subj { border-top: 1px solid var(--line); padding: 14px 16px; }
+.cm-qg-subj-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.cm-qg-subj.role-room .cm-qg-subj-head strong { font-size: 15px; }
+.cm-qg-block { border: 1px solid var(--line); border-radius: var(--r-md, 10px); padding: 10px 12px; margin: 0 0 10px; background: var(--surface); }
+.cm-qg-block.st-fail { border-color: color-mix(in srgb, var(--danger, #c0392b) 45%, var(--line)); }
+.cm-qg-block.st-pass { border-color: color-mix(in srgb, var(--ok, #1e8e3e) 30%, var(--line)); }
+.cm-qg-block-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cm-qg-ref { margin: 2px 0 6px; }
+.cm-qg-table th .cm-qg-lim { font-weight: 400; white-space: nowrap; }
+.cm-qg-table td { vertical-align: middle; }
+.cm-qg-table .cell-input { min-width: 80px; }
+.cm-cell-bad { background: color-mix(in srgb, var(--danger, #c0392b) 12%, transparent); }
+.cm-cell-ok .input { border-color: color-mix(in srgb, var(--ok, #1e8e3e) 40%, var(--line)); }
+.cm-qg-pf button { min-width: 70px; }
+.cm-qp-param { border: 1px solid var(--line); border-radius: var(--r-md, 10px); padding: 10px 12px; display: grid; gap: 8px; }
+.cm-qp-grades { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; }
+.cm-qg-table .cm-loc { text-align: start; }

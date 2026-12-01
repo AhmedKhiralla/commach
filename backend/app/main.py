@@ -14,7 +14,7 @@ from starlette.routing import Route
 
 from .config import settings
 from .routers import forms as forms_r
-from .routers import analysis, assistant, risk as risk_r, system
+from .routers import analysis, assistant, qualification as qual_r, risk as risk_r, system
 from .routers import (ai_routes, assets, audit_trail, auth, company, excel, files, hierarchy, integration, labels, lists, todo,
                       platform, sample, work)
 
@@ -184,6 +184,13 @@ API_ROUTES = [
     Route("/api/analysis/pm-gaps", analysis.pm_gaps, methods=["GET"]),
     Route("/api/assets/{asset_id}/meter", analysis.get_meter, methods=["GET"]),
     Route("/api/assets/{asset_id}/meter", analysis.add_meter, methods=["POST"]),
+    Route("/api/rooms", qual_r.list_rooms, methods=["GET"]),
+    Route("/api/locations/{location_id}/room", qual_r.get_room, methods=["GET"]),
+    Route("/api/locations/{location_id}/room", qual_r.put_room, methods=["PUT"]),
+    Route("/api/qual/library", qual_r.library, methods=["GET"]),
+    Route("/api/qual/library", qual_r.load_library, methods=["POST"]),
+    Route("/api/templates/{template_id}/tests", qual_r.put_tests, methods=["PUT"]),
+    Route("/api/tasks/{task_id}/qual-results", qual_r.put_qual_results, methods=["PUT"]),
     Route("/api/risk", risk_r.list_risk, methods=["GET"]),
     Route("/api/risk/{risk_id}", risk_r.get_risk, methods=["GET"]),
     Route("/api/risk/{risk_id}", risk_r.update_risk, methods=["PATCH"]),

@@ -18,7 +18,7 @@ export interface Rule {
 }
 
 export interface TaskRow {
-  id: string; number: string; kind: "calibration" | "pm"; site_id: string; asset_id: string; schedule_id: string | null;
+  id: string; number: string; kind: "calibration" | "pm" | "qualification"; site_id: string; asset_id: string; schedule_id: string | null;
   due_date: string; window_start: string | null; window_end: string; status: TaskStatus; performer: "internal" | "external";
   vendor_id: string | null; assigned_user_id: string | null; accepted_at: string | null; performed_date: string | null;
   verdict: Verdict | null; completed_at: string | null; completed_by_name: string | null; reviewed_at: string | null;
@@ -29,7 +29,7 @@ export interface TaskRow {
 }
 
 export interface Schedule {
-  id: string; asset_id: string; site_id: string; kind: "calibration" | "pm"; template_id: string | null; title: string | null;
+  id: string; asset_id: string; site_id: string; kind: "calibration" | "pm" | "qualification"; template_id: string | null; title: string | null;
   interval_value: number; interval_unit: "day" | "week" | "month" | "year"; basis: "floating" | "fixed";
   tol_before_value: number | null; tol_before_unit: TolUnit | null; tol_after_value: number | null; tol_after_unit: TolUnit | null;
   performer: "internal" | "external"; vendor_id: string | null; responsible_user_id: string | null;
@@ -71,11 +71,12 @@ export function TaskStateBadge({ task }: { task: Pick<TaskRow, "status" | "overd
   return <Badge tone={tone} dot>{t(`ts.${task.status}` as StringKey)}</Badge>;
 }
 
-export function VerdictBadge({ verdict, kind = "calibration" }: { verdict: Verdict | null | undefined; kind?: "calibration" | "pm" }) {
+export function VerdictBadge({ verdict, kind = "calibration" }: { verdict: Verdict | null | undefined; kind?: "calibration" | "pm" | "qualification" }) {
   const { t } = useI18n();
   if (!verdict) return null;
   const tone = verdict === "pass" ? "ok" : verdict === "adjusted" || kind === "pm" ? "warn" : "danger";
-  return <Badge tone={tone}>{t(kind === "pm" ? `verdict.pm.${verdict}` as StringKey : `verdict.${verdict}` as StringKey)}</Badge>;
+  const prefix = kind === "pm" ? "verdict.pm." : kind === "qualification" ? "verdict.ql." : "verdict.";
+  return <Badge tone={tone}>{t(`${prefix}${verdict}` as StringKey)}</Badge>;
 }
 
 export function useRuleText() {
@@ -157,10 +158,11 @@ interface TemplateOpt { id: string; code: string; version: number; title: string
 
 export function SchedulePlanner({ assets, schedule, onClose, onDone, kind = "calibration" }: {
   assets: { id: string; code: string; site_id?: string }[]; schedule?: Schedule; onClose: () => void; onDone: () => void;
-  kind?: "calibration" | "pm";
+  kind?: "calibration" | "pm" | "qualification";
 }) {
-  const pm = (schedule?.kind ?? kind) === "pm";
-  const k = pm ? "pm" : "calibration";
+  const k = schedule?.kind ?? kind;
+  const ql = k === "qualification";
+  const pm = k === "pm" || ql;
   const { t } = useI18n();
   const toast = useToast();
   const day = useDay();
@@ -181,7 +183,7 @@ export function SchedulePlanner({ assets, schedule, onClose, onDone, kind = "cal
   const [performer, setPerformer] = useState<Schedule["performer"]>(schedule?.performer ?? "internal");
   const [vendorId, setVendorId] = useState(schedule?.vendor_id ?? "");
   const [responsible, setResponsible] = useState(schedule?.responsible_user_id ?? "");
-  const [roles, setRoles] = useState<string[]>(schedule?.assignee_roles ?? [pm ? "maintenance_technician" : "qa_calibration_officer"]);
+  const [roles, setRoles] = useState<string[]>(schedule?.assignee_roles ?? [ql ? "engineering_supervisor" : pm ? "maintenance_technician" : "qa_calibration_officer"]);
   const [users, setUsers] = useState<string[]>(schedule?.assignee_user_ids ?? []);
   const [certReq, setCertReq] = useState<boolean | null>(schedule ? schedule.certificate_required : pm ? false : null);
   const [firstDue, setFirstDue] = useState(schedule?.next_due ?? "");
@@ -248,7 +250,7 @@ export function SchedulePlanner({ assets, schedule, onClose, onDone, kind = "cal
   const unitOpts = (["day", "week", "month", "year"] as const).map((u) => ({ value: u, label: t(`unit.${u}` as StringKey) }));
   const tolOpts = (withAny: boolean) => (withAny ? ["any", "day", "week", "month", "percent"] : ["day", "week", "month", "percent"])
     .map((u) => ({ value: u, label: t(`unit.${u}` as StringKey) }));
-  const title = pm ? (editing ? t("sch.titlePmEdit") : t("sch.titlePm")) : editing ? t("sch.titleEdit") : t("sch.title");
+  const title = ql ? t("sch.titleQl") : pm ? (editing ? t("sch.titlePmEdit") : t("sch.titlePm")) : editing ? t("sch.titleEdit") : t("sch.title");
   const pickTemplate = (id: string) => {
     setTemplateId(id);
     const x = templates.find((y) => y.id === id);
@@ -266,7 +268,7 @@ export function SchedulePlanner({ assets, schedule, onClose, onDone, kind = "cal
         {assets.length > 40 && <span className="chip">+{assets.length - 40}</span>}</div>}
       <div className="cm-sched">
         <div className="stack">
-          <SelectField label={pm ? t("sch.checklist") : t("sch.template")} value={templateId} onChange={pickTemplate} error={errs.template_id}
+          <SelectField label={ql ? t("sch.protocol") : pm ? t("sch.checklist") : t("sch.template")} value={templateId} onChange={pickTemplate} error={errs.template_id}
             options={[{ value: "", label: t("sch.noTemplate") }, ...templates.map((x) => ({
               value: x.id, label: `${x.code} v${x.version} · ${x.title}${x.status === "draft" ? ` (${t("tpl.status.draft")})` : ""}`,
             }))]} />
