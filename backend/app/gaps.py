@@ -38,7 +38,7 @@ def pm_slot(tx: db.Tx, task: dict, today: dt.date, tz: str = "UTC") -> dict | No
     suggestion = None
     if best:
         s = place(best)
-        suggestion = {"start": s, "end": s + need, "date": (s + zone).date(), "free_until": best[1], "hours_free": round((best[1] - best[0]).total_seconds() / 3600, 1)}
+        suggestion = {"start": s, "end": s + need, "date": (s + zone).date(), "free_from": best[0], "free_until": best[1], "hours_free": round((best[1] - best[0]).total_seconds() / 3600, 1)}
     # a clash only when the work cannot be done on its due date; a campaign taking part of that day is not one
     fits_on_due_date = bool(suggestion) and suggestion["date"] == task["due_date"]
     conflict = not fits_on_due_date

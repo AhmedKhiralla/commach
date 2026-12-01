@@ -58,7 +58,7 @@ interface Task extends TaskRow {
   production: { campaigns: { starts_at: string; ends_at: string; label: string | null; ref: string | null }[]; conflict: boolean;
     fits_on_due_date?: boolean; busy_on_due_day?: boolean;
     need_minutes: number; from: string; to: string;
-    suggestion: { start: string; end: string; date: string; hours_free: number } | null } | null;
+    suggestion: { start: string; end: string; date: string; hours_free: number; free_from: string; free_until: string } | null } | null;
   needs_acceptance: boolean; next_task?: { id: string; number: string; due_date: string } | null;
   impact_created?: { id: string; number: string } | null;
 }
@@ -366,7 +366,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
               start: dateTime(x.production.suggestion.start), end: dateTime(x.production.suggestion.end) })}</Notice>
           )}
           <p className="small">{x.production.fits_on_due_date ? null : x.production.suggestion
-            ? t("pp.suggest", { start: dateTime(x.production.suggestion.start), end: dateTime(x.production.suggestion.end), h: x.production.suggestion.hours_free })
+            ? t("pp.suggest", { start: dateTime(x.production.suggestion.start), end: dateTime(x.production.suggestion.end), h: x.production.suggestion.hours_free,
+              from: dateTime(x.production.suggestion.free_from), until: dateTime(x.production.suggestion.free_until), need: Math.round(x.production.need_minutes / 6) / 10 })
             : t("pp.noSlot", { h: Math.round(x.production.need_minutes / 60) })}</p>
           <ul className="cm-pp-list">
             {x.production.campaigns.map((c, i) => (
@@ -600,8 +601,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
       )}
       {dialog === "reschedule" && <RescheduleSheet task={x} onClose={() => setDialog(null)} onDone={reload} />}
       {dialog === "reschedule-pp" && x.production?.suggestion && <RescheduleSheet task={x} onClose={() => setDialog(null)} onDone={reload}
-        initialDate={x.production.suggestion.date} initialReason={t("pp.suggest", { start: dateTime(x.production.suggestion.start),
-          end: dateTime(x.production.suggestion.end), h: x.production.suggestion.hours_free })} />}
+        initialDate={x.production.suggestion.date} initialReason={t("pp.reason", { start: dateTime(x.production.suggestion.start),
+          end: dateTime(x.production.suggestion.end), from: dateTime(x.production.suggestion.free_from), until: dateTime(x.production.suggestion.free_until) })} />}
       {dialog === "send" && (
         <SignDialog title={`${t("task.send")} · ${x.number}`} lead={x.vendor_name ?? undefined} meaning="sent_to_vendor" onClose={() => setDialog(null)}
           onSign={async (v) => { setData(await post<Task>(`/api/tasks/${x.id}/send`, { ...v, reason: v.reason || null })); toast(t("task.sentToast")); }} />

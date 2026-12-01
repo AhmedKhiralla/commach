@@ -131,7 +131,8 @@ export const anEn = {
   // production plan on the task page
   "pp.title": "Production plan",
   "pp.lead": "Campaigns on this machine from Complanning, between {from} and {to}.",
-  "pp.suggest": "Free slot nearest the due date: {start} – {end} ({h} h free).",
+  "pp.reason": "Production plan: the machine is free between campaigns {from} – {until}; work planned {start} – {end}.",
+  "pp.suggest": "Machine free {from} – {until} ({h} h between campaigns). Suggested slot: {start} – {end}, the {need} h the work needs, placed as close to the due date as the gap allows.",
   "pp.noSlot": "No free slot of {h} h in the window. Agree a time with production planning.",
   "pp.conflict": "The work does not fit on its due date: a campaign takes the machine. Use the free slot below and request that date.",
   "pp.fits": "No campaign on the due date. Plan the work for {start} – {end}; no reschedule needed.",
@@ -293,7 +294,8 @@ export const anAr: Record<keyof typeof anEn, string> = {
 
   "pp.title": "خطة الإنتاج",
   "pp.lead": "حملات هذه الماكينة من Complanning بين {from} و {to}.",
-  "pp.suggest": "أقرب فترة فارغة لموعد الاستحقاق: {start} – {end} ({h} ساعة فارغة).",
+  "pp.reason": "خطة الإنتاج: الماكينة متاحة بين الحملات {from} – {until}؛ العمل مخطط {start} – {end}.",
+  "pp.suggest": "الماكينة متاحة {from} – {until} ({h} ساعة بين الحملات). الموعد المقترح: {start} – {end}، أي {need} ساعة يحتاجها العمل، في أقرب وقت ممكن من تاريخ الاستحقاق داخل الفترة المتاحة.",
   "pp.noSlot": "لا توجد فترة فارغة {h} ساعة في النافذة. اتفق على موعد مع تخطيط الإنتاج.",
   "pp.conflict": "لا يتسع العمل في موعد استحقاقه: الماكينة مشغولة بحملة إنتاج. استخدم الفترة الفارغة أدناه واطلب ذلك الموعد.",
   "pp.fits": "لا توجد حملة في موعد الاستحقاق. خطط للعمل من {start} إلى {end}؛ لا حاجة لإعادة الجدولة.",

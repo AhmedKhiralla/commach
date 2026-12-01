@@ -109,6 +109,7 @@ def test_complanning_connection(demo, server):
     _, td, _ = a.get(f"/api/tasks/{t['id']}")
     p = td["production"]
     assert p and p["conflict"] is True and p["suggestion"]["start"].startswith(gap.date().isoformat())
+    assert p["suggestion"]["free_from"] <= p["suggestion"]["start"] and p["suggestion"]["end"] <= p["suggestion"]["free_until"]
     assert p["fits_on_due_date"] is False
     # a campaign that ends at 10:00 on the due date and one from 18:00: the PM fits between them, no clash
     day0 = dt.datetime.combine(day, dt.time(), dt.timezone.utc)
