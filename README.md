@@ -175,6 +175,11 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
     interval check, a pass/fail matrix of subjects × tests, every result against its limit with failures highlighted,
     the impact assessment and deviation it opened, evidence files with SHA-256, and the e-signatures; an unfinished
     task prints as a draft that is not valid for GMP use. Each print is logged in the audit trail.
+  - **Requalification trends** (Results analysis → Requalification, and each system's Qualification tab): per room,
+    filter or point of use, test and parameter, the worst location of every completed requalification against its
+    limit, the share of the limit used, and a trend line with the date it would reach the limit. Flagged: failed, near
+    the limit (80 % of an upper limit, within 10 % of a lower one), or trending to the limit within 2 years (only when
+    the line fits the results, R² ≥ 0.8). The demo plant carries four years of history with three drift stories.
   - **AI reading of the contractor's report** (PDF or page photos, up to 60 pages at a time, two pages per call):
     results tables are mapped to tests and rooms (by our code, the room's code in contractor reports, or its name),
     individual points not averages; unmatched rows and rows the report judges differently from ComMach are listed;

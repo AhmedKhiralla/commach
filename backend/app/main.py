@@ -183,6 +183,7 @@ API_ROUTES = [
     Route("/api/analysis/drift", analysis.drift, methods=["GET"]),
     Route("/api/analysis/intervals", analysis.intervals, methods=["GET"]),
     Route("/api/analysis/pm-gaps", analysis.pm_gaps, methods=["GET"]),
+    Route("/api/analysis/qual-trends", analysis.qual_trend, methods=["GET"]),
     Route("/api/assets/{asset_id}/meter", analysis.get_meter, methods=["GET"]),
     Route("/api/assets/{asset_id}/meter", analysis.add_meter, methods=["POST"]),
     Route("/api/rooms", qual_r.list_rooms, methods=["GET"]),

@@ -1,7 +1,8 @@
 // Phase 6: results analysis — KPIs, monthly work, classes, vendors, interval recommendations, PM between campaigns;
 // plus the drift panel (asset calibration tab) and the run-hours panel (asset maintenance tab).
 import { useMemo, useState } from "react";
-import { LuArrowDownRight, LuArrowUpRight, LuClock, LuFactory, LuGauge, LuPlus, LuTriangleAlert } from "react-icons/lu";
+import { LuArrowDownRight, LuArrowUpRight, LuClock, LuFactory, LuGauge, LuPlus, LuTrendingUp, LuTriangleAlert } from "react-icons/lu";
+import { QualTrends } from "../components/QualTrends";
 import { Kpi } from "../components/cm";
 import {
   Badge, Button, Empty, LoadError, LoadingRows, Notice, PageHead, SelectField, Sheet, TextField, errorText, fieldErrors, useLoad, useToast,
@@ -12,7 +13,7 @@ import { useI18n } from "../lib/i18n";
 import { Link } from "../lib/router";
 import type { StringKey } from "../lib/strings";
 
-type Kind = "calibration" | "pm";
+type Kind = "calibration" | "pm" | "qualification";
 interface Month { month: string; completed: number; on_time: number; oot: number }
 interface Summary {
   kind: Kind; since: string; until: string; months: number; completed: number; on_time: number; oot: number; first_pass: number;
@@ -46,7 +47,7 @@ export function AnalysisPage() {
       <PageHead title={t("an.title")} lead={t("an.lead")} />
       <div className="toolbar cm-an-filters">
         <div className="seg" role="group" aria-label={t("an.title")}>
-          {(["calibration", "pm"] as const).map((k) => (
+          {(["calibration", "pm", "qualification"] as const).map((k) => (
             <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>{t(`an.kind.${k}`)}</button>
           ))}
         </div>
@@ -65,11 +66,10 @@ export function AnalysisPage() {
               <Kpi label={t("an.completed")} value={s.completed} />
               <Kpi label={t("an.onTime")} value={pct(s.on_time_pct)} tone={(s.on_time_pct ?? 100) >= 95 ? "ok" : "warn"}
                 hint={t("an.ofN", { n: s.on_time, total: s.completed })} />
-              <Kpi label={t(kind === "pm" ? "an.findings" : "an.oot")} value={pct(s.oot_pct)} tone={s.oot ? "danger" : "ok"}
+              <Kpi label={t(kind === "pm" ? "an.findings" : kind === "qualification" ? "an.qFailed" : "an.oot")} value={pct(s.oot_pct)} tone={s.oot ? "danger" : "ok"}
                 hint={t("an.ofN", { n: s.oot, total: s.completed })} />
-              {kind === "calibration"
-                ? <Kpi label={t("an.firstPass")} value={pct(s.first_pass_pct)} />
-                : <Kpi label={t("an.manHours")} value={Math.round(Number(s.man_hours)).toLocaleString()} />}
+              {kind === "calibration" ? <Kpi label={t("an.firstPass")} value={pct(s.first_pass_pct)} />
+                : kind === "pm" ? <Kpi label={t("an.manHours")} value={Math.round(Number(s.man_hours)).toLocaleString()} /> : null}
               <Kpi label={t("an.overdue")} value={s.overdue} tone={s.overdue ? "danger" : "ok"} />
               {s.due_by_hours > 0 && <Kpi label={t("an.dueByHours")} value={s.due_by_hours} tone="brand" />}
             </div>
@@ -78,7 +78,7 @@ export function AnalysisPage() {
             <section className="panel cm-sec">
               <div className="panel-head"><h3>{t("an.byMonth")}</h3></div>
               <p className="small muted">{t("an.byMonthHint")}</p>
-              <MonthChart data={s.monthly} />
+              <MonthChart data={s.monthly} badLabel={t(kind === "pm" ? "an.findings" : kind === "qualification" ? "an.qFailed" : "an.oot")} />
             </section>
             <section className="panel">
               <div className="panel-head"><h3>{t("an.byClass")}</h3></div>
@@ -91,7 +91,7 @@ export function AnalysisPage() {
               <div className="table-wrap">
                 <table className="table">
                   <thead><tr><th>{t("an.vendor")}</th><th className="num">{t("an.completed")}</th><th className="num">{t("an.onTime")}</th>
-                    <th className="num">{t(kind === "pm" ? "an.findings" : "an.oot")}</th><th className="num">{t("an.turnaround")}</th>
+                    <th className="num">{t(kind === "pm" ? "an.findings" : kind === "qualification" ? "an.qFailed" : "an.oot")}</th><th className="num">{t("an.turnaround")}</th>
                     <th className="num">{t("an.recordDays")}</th>{kind === "calibration" && <th className="num">{t("an.missingCerts")}</th>}</tr></thead>
                   <tbody>
                     {s.vendors.map((v) => (
@@ -112,7 +112,12 @@ export function AnalysisPage() {
               </div>
             )}
           </section>
-          {kind === "calibration" ? <Intervals /> : <Gaps />}
+          {kind === "calibration" ? <Intervals /> : kind === "pm" ? <Gaps /> : (
+            <section className="panel cm-sec">
+              <div className="panel-head"><h3><LuTrendingUp aria-hidden /> {t("qtr.title")}</h3></div>
+              <QualTrends />
+            </section>
+          )}
         </>
       )}
     </>
@@ -124,7 +129,7 @@ function Bar({ v, good }: { v: number | null; good?: boolean }) {
   return <span className={`cm-an-bar ${good ? "good" : ""}`} aria-hidden><span style={{ width: `${v > 0 ? Math.max(2, Math.min(100, v)) : 0}%` }} /></span>;
 }
 
-function MonthChart({ data }: { data: Month[] }) {
+function MonthChart({ data, badLabel }: { data: Month[]; badLabel: string }) {
   const { t, lang } = useI18n();
   const [hover, setHover] = useState<number | null>(null);
   const W = 640, H = 210, L = 34, B = 26, T = 10;
@@ -167,14 +172,14 @@ function MonthChart({ data }: { data: Month[] }) {
             <strong>{label(h.month)} {h.month.slice(0, 4)}</strong>
             <div>{t("an.completed")}: {h.completed}</div>
             <div>{t("an.late")}: {h.completed - h.on_time}</div>
-            <div>{t("an.oot")}: {h.oot}</div>
+            <div>{badLabel}: {h.oot}</div>
           </div>
         )}
       </div>
       <details className="small">
         <summary>{t("an.table")}</summary>
         <table className="table compact">
-          <thead><tr><th>{t("an.month")}</th><th className="num">{t("an.completed")}</th><th className="num">{t("an.late")}</th><th className="num">{t("an.oot")}</th></tr></thead>
+          <thead><tr><th>{t("an.month")}</th><th className="num">{t("an.completed")}</th><th className="num">{t("an.late")}</th><th className="num">{badLabel}</th></tr></thead>
           <tbody>{data.map((d) => <tr key={d.month}><td>{d.month}</td><td className="num">{d.completed}</td><td className="num">{d.completed - d.on_time}</td><td className="num">{d.oot}</td></tr>)}</tbody>
         </table>
       </details>
@@ -187,7 +192,7 @@ function ClassTable({ s, kind }: { s: Summary; kind: Kind }) {
   return (
     <div className="table-wrap">
       <table className="table">
-        <thead><tr><th>{t("an.class")}</th><th className="num">{t("an.completed")}</th><th className="num">{t(kind === "pm" ? "an.findings" : "an.oot")}</th><th>{t("an.rate")}</th></tr></thead>
+        <thead><tr><th>{t("an.class")}</th><th className="num">{t("an.completed")}</th><th className="num">{t(kind === "pm" ? "an.findings" : kind === "qualification" ? "an.qFailed" : "an.oot")}</th><th>{t("an.rate")}</th></tr></thead>
         <tbody>
           {s.by_class.map((c) => (
             <tr key={c.code}>

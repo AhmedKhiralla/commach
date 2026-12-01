@@ -212,10 +212,24 @@ def test_demo_and_add_on(plant, server, platform):
     assert t["previous"] and t["previous"][0]["verdict"] == "pass"
     fails = [b for b in t["qual"]["blocks"] if b["status"] == "fail"]
     assert len(fails) == 1 and fails[0]["subject"].startswith("r:")
+    # trends over four years of requalifications: the three demo stories are flagged
+    status, tr, _ = demo.get("/api/analysis/qual-trends")
+    assert status == 200, tr
+    flag = {(x["subject"]["code"], x["test"]["code"], x["param"]["key"]): x for x in tr["series"]}
+    assert flag[("R-103", "RM-PC-R", "p05")]["status"] == "near" and len(flag[("R-103", "RM-PC-R", "p05")]["points"]) == 4
+    assert flag[("R-105", "RM-DP", "dp")]["status"] == "trend" and flag[("R-105", "RM-DP", "dp")]["projected_crossing"]
+    assert flag[("HEPA-205-1", "FLT-LEAK", "pen")]["status"] == "trend"
+    assert tr["counts"]["fail"] == 0 and tr["counts"]["ok"] > 50
+    status, one, _ = demo.get(f"/api/analysis/qual-trends?system_id={ahu['asset_id']}")
+    assert status == 200 and {x["system"]["code"] for x in one["series"]} == {"AHU-01"}
+    status, summ, _ = demo.get("/api/analysis/summary?kind=qualification&months=36")
+    assert status == 200 and summ["completed"] >= 27
     # the demo moment: completing it opens the impact assessment and the deviation
     status, done, _ = demo.post(f"/api/tasks/{ahu['id']}/complete", {"email": "admin@qdemo.test", "password": PW})
     assert status == 200, done
     assert done["verdict"] == "fail" and done["impact_created"] and done["deviation_created"]
+    r103 = next(x for x in demo.get("/api/analysis/qual-trends")[1]["series"] if x["subject"]["code"] == "R-103" and x["param"]["key"] == "p05")
+    assert r103["status"] == "fail" and r103["points"][-1]["fails"] == 1 and r103["used_pct"] > 100
     # the requalification report: signed, the failure, the impact assessment and the deviation, the contractor's report
     status, pdf, h = demo.get(f"/api/tasks/{ahu['id']}/qual-report.pdf", raw=True)
     assert status == 200 and pdf[:4] == b"%PDF" and "AHU-01" in h["content-disposition"]

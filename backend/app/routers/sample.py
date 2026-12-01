@@ -1030,6 +1030,13 @@ QUAL_ASSETS = [
 QUAL_SCHEDULES = [("AHU-01", "QP-HVAC", 12, 11, True), ("AHU-02", "QP-HVAC", 12, 12, False), ("AHU-03", "QP-HVAC", 12, 7, False),
                   ("AHU-04", "QP-HVAC", 12, 10, False), ("LAF-01", "QP-LAF", 6, 5, False), ("LAF-02", "QP-LAF", 6, 4, False),
                   ("CA-01", "QP-AIR", 12, 9, False), ("N2-01", "QP-N2", 12, 6, False), ("CR-01", "QP-MAP", 12, 11, False)]
+# Trend stories in the requalification history (oldest → latest completed), as a share of the limit (or, for a range, the
+# position between its low and high end), at one location: particles creeping up to the R-103 failure, the coating room
+# losing pressure, a microbiology HEPA filter leaking more each year.
+QUAL_HISTORY = 3          # earlier requalifications per system, one interval apart
+QUAL_DRIFT = {("AHU-01", "RM-PC-R", "R-103", "p05"): [0.42, 0.55, 0.69, 0.83],
+              ("AHU-02", "RM-DP", "R-105", "dp"): [0.8, 0.62, 0.45, 0.27],
+              ("AHU-04", "FLT-LEAK", "HEPA-205-1", "pen"): [0.15, 0.3, 0.48, 0.66]}
 QUAL_VENDOR = ("CAS", "CleanAir Validation Services (demo)", "service_provider", None, None, None,
                "HVAC and cleanroom requalification, compressed air and gas testing, temperature mapping",
                [("Sara Nabil (demo)", "Validation engineer", "+20 100 000 0004", "sara@cas.example", True)])
@@ -1049,11 +1056,12 @@ def _qual_value(test: dict, p: dict, lo, hi, seed: str):
             return round(hi - 4 - h * 6, 1)
         return round(hi * (0.2 + h * 0.5), 3 if hi < 1 else 1)
     if lo is not None:
-        return round(lo * (1.05 + h * 0.3), 2)
+        return round(lo * (1.15 + h * 0.3), 2)
     return round(10 + h * 5, 1)
 
 
-def _qual_rows(test: dict, subj: dict, block: dict, seed: str, evidence_id: str | None, fail_at: int | None = None) -> list[dict]:
+def _qual_rows(test: dict, subj: dict, block: dict, seed: str, evidence_id: str | None, fail_at: int | None = None,
+               drift: tuple[str, float] | None = None) -> list[dict]:
     n = max(1, block["required_locations"])
     if test["code"] == "EQ-VEL":
         n = 9
@@ -1070,6 +1078,13 @@ def _qual_rows(test: dict, subj: dict, block: dict, seed: str, evidence_id: str 
             vals[p["key"]] = _qual_value(test, p, lim.get("low"), lim.get("high"), f"{seed}{test['code']}{subj['code']}{i}{p['key']}")
         if test["code"] == "AHU-VOL":
             vals = {"measured": round(12000 * (0.95 + _h(seed + subj["code"]) * 0.1)), "design": 12000.0}
+        if drift and i == min(3, n) and drift[0] in vals:
+            lim = block["limits"].get(drift[0], {})
+            lo, hi = lim.get("low"), lim.get("high")
+            if lo is not None and hi is not None:
+                vals[drift[0]] = round(lo + (hi - lo) * drift[1], 1)
+            elif hi is not None:
+                vals[drift[0]] = float(int(hi * drift[1])) if hi > 100 else round(hi * drift[1], 4)
         if fail_at == i and "p05" in vals and block["limits"]["p05"].get("high"):
             vals["p05"] = float(int(block["limits"]["p05"]["high"] * 1.14))
         rows.append({"seq": i, "location": loc, "vals": vals, "outcome": None, "file_id": None})
@@ -1143,7 +1158,7 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
             " 'draft', NULL, NULL, 'demo') RETURNING id",
             tid, code, p["title"], p["title_ar"], p["method_ref"], p.get("description"), p["system_type"], p["interval"][0], p["interval"][1]))
         qr.write_tests(call, t_id, p["tests"])
-        tx.x("UPDATE templates SET status = 'approved', approved_at = now() - interval '400 days', approved_by_name = 'QA approver (demo)'"
+        tx.x("UPDATE templates SET status = 'approved', approved_at = now() - interval '5 years', approved_by_name = 'QA approver (demo)'"
              " WHERE id = %s", t_id)
         protos[p["code"]] = t_id
     # evidence for visual tests: a short smoke-study report (PDF)
@@ -1178,7 +1193,7 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
              " ON CONFLICT (tenant_id, key) DO UPDATE SET value = greatest(counters.value, EXCLUDED.value)", tid, f"QL-{year}", counters[year])
         return f"QL-{year}-{counters[year]:04d}"
 
-    def fill(task: dict, seed: str, fail: bool = False) -> None:
+    def fill(task: dict, seed: str, fail: bool = False, system: str = "", age: int | None = None) -> None:
         g = qr.grid(call, task)
         tests = {str(x["id"]): x for x in g["tests"]}
         subs = {s["key"]: s for s in g["subjects"]}
@@ -1188,7 +1203,12 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
             fail_at = 3 if fail and not failed and tst["code"] == "RM-PC-R" and sub["code"] == "R-103" else None
             failed = failed or bool(fail_at)
             col, sid_ = ("asset_id", sub["asset_id"]) if sub["asset_id"] else ("room_id", sub["room_id"])
-            for r in _qual_rows(tst, sub, b, seed, evidence, fail_at):
+            drift = None
+            if age is not None:
+                for (sy, tc, sc, pk), fr in QUAL_DRIFT.items():
+                    if (sy, tc, sc) == (system, tst["code"], sub["code"]):
+                        drift = (pk, fr[len(fr) - 1 - age])
+            for r in _qual_rows(tst, sub, b, seed, evidence, fail_at, drift):
                 tx.x(f"INSERT INTO qual_results (tenant_id, task_id, test_id, {col}, seq, location, vals, outcome, file_id, source)"
                      " VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'demo')", tid, task["id"], tst["id"], sid_, r["seq"], r["location"],
                      _json.dumps(r["vals"]), r["outcome"], r["file_id"])
@@ -1207,19 +1227,21 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
         n_sched += 1
         sch = {"kind": "qualification", "interval_value": months, "interval_unit": "month", "basis": "fixed", "tol_before_value": None,
                "tol_before_unit": None, "tol_after_value": None, "tol_after_unit": None}
-        st, en = work.window(last, sch, settings)
-        done = tx.one(
-            "INSERT INTO tasks (tenant_id, site_id, asset_id, schedule_id, kind, number, template_id, due_date, window_start, window_end, status,"
-            " performer, vendor_id, assignee_roles, certificate_required, accepted_at, accepted_by_name, performed_date, performed_by_name,"
-            " certificate_no, verdict, completed_at, completed_by_name, reviewed_at, reviewed_by_name, source)"
-            " VALUES (%s, %s, %s, %s, 'qualification', %s, %s, %s, %s, %s, 'completed', 'external', %s, %s::text[], true, %s,"
-            " 'Engineering supervisor (demo)', %s, 'CleanAir Validation Services (demo)', %s, 'pass', %s, 'Engineering supervisor (demo)', %s,"
-            " 'QA approver (demo)', 'demo') RETURNING *",
-            tid, sid, aid, s["id"], number(last.year), protos[pcode], last, st, en, vid, ["engineering_supervisor"],
-            dt.datetime.combine(last - dt.timedelta(days=3), dt.time(9, 0)), last, f"CAS-RQ-{last.year}-{100 + n_sched:03d}",
-            dt.datetime.combine(last, dt.time(16, 0)), dt.datetime.combine(last + dt.timedelta(days=2), dt.time(11, 0)))
-        fill(done, f"{code}{last}")
-        n_tasks += 1
+        for age in range(QUAL_HISTORY, -1, -1):          # the earlier requalifications, then the last one
+            when = _back(last, months * age, "month") if age else last
+            st, en = work.window(when, sch, settings)
+            done = tx.one(
+                "INSERT INTO tasks (tenant_id, site_id, asset_id, schedule_id, kind, number, template_id, due_date, window_start, window_end, status,"
+                " performer, vendor_id, assignee_roles, certificate_required, accepted_at, accepted_by_name, performed_date, performed_by_name,"
+                " certificate_no, verdict, completed_at, completed_by_name, reviewed_at, reviewed_by_name, source)"
+                " VALUES (%s, %s, %s, %s, 'qualification', %s, %s, %s, %s, %s, 'completed', 'external', %s, %s::text[], true, %s,"
+                " 'Engineering supervisor (demo)', %s, 'CleanAir Validation Services (demo)', %s, 'pass', %s, 'Engineering supervisor (demo)', %s,"
+                " 'QA approver (demo)', 'demo') RETURNING *",
+                tid, sid, aid, s["id"], number(when.year), protos[pcode], when, st, en, vid, ["engineering_supervisor"],
+                dt.datetime.combine(when - dt.timedelta(days=3), dt.time(9, 0)), when, f"CAS-RQ-{when.year}-{100 + n_sched:03d}",
+                dt.datetime.combine(when, dt.time(16, 0)), dt.datetime.combine(when + dt.timedelta(days=2), dt.time(11, 0)))
+            fill(done, f"{code}{when}", system=code, age=age)
+            n_tasks += 1
         t = create_task(call, s, due)
         _p, yr, nn = t["number"].split("-")
         counters[int(yr)] = max(counters.get(int(yr), _last_number(tx, "QL", int(yr))), int(nn))

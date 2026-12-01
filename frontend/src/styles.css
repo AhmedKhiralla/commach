@@ -2016,3 +2016,31 @@ a.cm-tree-name:hover { color: var(--brand); text-decoration: underline; }
 .cm-drop.can { outline: 2px dashed color-mix(in srgb, var(--brand) 50%, transparent); outline-offset: 2px; }
 .cm-drop.on { outline: 2px solid var(--brand); background: var(--brand-soft); }
 @media (max-width: 900px) { .cm-sm { grid-template-columns: 1fr; } .cm-sm-tray { position: static; max-height: none; } }
+
+/* requalification trends */
+.cm-qtr td { vertical-align: top; }
+.cm-qtr-row { cursor: pointer; }
+.cm-qtr-row.open td { background: var(--brand-soft); }
+.cm-qtr-detail td { background: var(--surface); }
+.cm-qtr-chart { border: 0; padding: 4px 0; max-width: 760px; }
+.cm-qtr .mono-id { white-space: nowrap; }
+.cm-count { font-variant-numeric: tabular-nums; opacity: .7; margin-inline-start: 4px; }
+.cm-use { display: inline-flex; align-items: center; gap: 6px; }
+.cm-use-track { width: 64px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; display: inline-block; }
+.cm-use-fill { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
+.cm-use-fill.near, .cm-use-fill.trend { background: var(--warn); }
+.cm-use-fill.fail { background: var(--danger); }
+.cm-spark { display: block; overflow: visible; }
+.cm-spark .lim { stroke: var(--text-3, #999); stroke-width: 1; stroke-dasharray: 2 2; }
+.cm-spark .ln { fill: none; stroke: var(--brand); stroke-width: 1.5; }
+.cm-spark .ln.fail { stroke: var(--danger); }
+.cm-spark .ln.near, .cm-spark .ln.trend { stroke: var(--warn); }
+.cm-spark .pt { fill: var(--brand); }
+.cm-spark .pt.fail { fill: var(--danger); }
+.cm-spark .pt.near, .cm-spark .pt.trend { fill: var(--warn); }
+.cm-drift .alert { stroke: var(--warn); stroke-width: 1; stroke-dasharray: 1 3; }
+.cm-drift .mean { fill: none; stroke: var(--text-3, #999); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.cm-drift .meanpt { fill: var(--surface); stroke: var(--text-3, #999); stroke-width: 1.5; }
+.cm-legend .sw.mean { border-top: 2px dashed var(--text-3, #999); height: 0; border-radius: 0; vertical-align: 3px; }
+.cm-legend .sw.alert { border-top: 2px dotted var(--warn); height: 0; border-radius: 0; vertical-align: 3px; }
+.cm-legend .sw.proj { border-top: 2px dashed var(--warn); height: 0; border-radius: 0; vertical-align: 3px; }

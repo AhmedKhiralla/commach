@@ -30,8 +30,8 @@ def _sites(call: Call, alias: str = "t") -> tuple[str, list]:
 
 def _kind(call: Call) -> str:
     k = call.query.get("kind", "calibration")
-    if k not in ("calibration", "pm"):
-        raise ApiError(422, "invalid", "kind is calibration or pm.")
+    if k not in ("calibration", "pm", "qualification"):
+        raise ApiError(422, "invalid", "kind is calibration, pm or qualification.")
     return k
 
 
@@ -189,6 +189,140 @@ def drift(call: Call):
     sched = call.tx.one("SELECT interval_value, interval_unit, last_done, next_due FROM schedules WHERE asset_id = %s"
                         " AND kind = 'calibration' AND active ORDER BY created_at LIMIT 1", a["id"])
     return {"asset": a, "schedule": sched, "series": drift_series(call, str(a["id"]), today(call))}
+
+
+# ------------------------------------------------------------------ requalification trends
+NEAR_PCT = 80            # share of an upper limit (or of a range's half-width) at which a result is flagged before it fails
+NEAR_LOW_PCT = 10        # a result within this % above a lower-only limit (air changes ≥ design) is flagged
+TREND_YEARS = 2          # a projected crossing within this many years is flagged
+TREND_R2 = 0.8           # a crossing is projected only when the trend line explains the results this well
+
+
+def _r2(xs: list[float], ys: list[float], a: float, b: float) -> float:
+    my = sum(ys) / len(ys)
+    tot = sum((y - my) ** 2 for y in ys)
+    return 1 - sum((y - (a + b * x)) ** 2 for x, y in zip(xs, ys)) / tot if tot else 0.0
+
+
+def _worst(vals: list[float], lo, hi) -> tuple[float, float | None]:
+    """The result closest to (or beyond) its limit and the share of the limit it uses (100 = at the limit)."""
+    def used(v):
+        if lo is not None and hi is not None:
+            half = (hi - lo) / 2
+            return abs(v - (lo + hi) / 2) / half * 100 if half > 0 else None
+        if hi is not None:
+            return v / hi * 100 if hi > 0 else None
+        if lo is not None:
+            return lo / v * 100 if v > 0 else 999.0
+        return None
+    scored = [(used(v), v) for v in vals]
+    known = [x for x in scored if x[0] is not None]
+    if not known:
+        return vals[0], None
+    u, v = max(known)
+    return v, round(u, 1)
+
+
+def qual_trends(call: Call, site_ids: list[str] | None, system_id: str | None, t0: dt.date, per_system: int = 8) -> dict:
+    """Per room / filter / point of use, test and measured parameter: the worst location of each completed requalification
+    against its limit, the trend line through them and when it would reach the limit."""
+    from .qualification import grid
+    where, params = ["t.kind = 'qualification'", "t.status = 'completed'"], []
+    if site_ids is not None:
+        where.append("t.site_id = ANY(%s::uuid[])")
+        params.append(site_ids)
+    if system_id:
+        where.append("t.asset_id = %s::uuid")
+        params.append(system_id)
+    tasks = call.tx.q("SELECT * FROM (SELECT t.*, a.code AS system_code, a.name_en AS system_name,"
+                      " row_number() OVER (PARTITION BY t.asset_id ORDER BY t.performed_date DESC) AS n"
+                      " FROM tasks t JOIN assets a ON a.id = t.asset_id WHERE " + " AND ".join(where) + ") x"
+                      " WHERE n <= %s ORDER BY performed_date", *params, per_system)
+    series: dict[tuple, dict] = {}
+    for task in tasks:
+        g = grid(call, task)
+        tests = {str(x["id"]): x for x in g["tests"]}
+        subs = {s["key"]: s for s in g["subjects"]}
+        for b in g["blocks"]:
+            tst, sub = tests[b["test_id"]], subs[b["subject"]]
+            if tst["result_type"] != "values" or not b["rows"]:
+                continue
+            for p in tst["parameters"]:
+                if (p.get("criteria") or {}).get("mode") in (None, "") or p["key"] == "design":
+                    continue
+                vals, lows, highs, fails = [], set(), set(), 0
+                for r, ev in ((r, r["eval"]) for r in b["rows"]):
+                    pe = (ev.get("params") or {}).get(p["key"]) or {}
+                    v = (r.get("vals") or {}).get(p["key"])
+                    if v is None:
+                        continue
+                    vals.append(float(v))
+                    lows.add(pe.get("low"))
+                    highs.add(pe.get("high"))
+                    fails += pe.get("status") == "fail"
+                if not vals or (lows == {None} and highs == {None}):
+                    continue
+                lo = next(iter(lows)) if len(lows) == 1 else None
+                hi = next(iter(highs)) if len(highs) == 1 else None
+                if lo is None and hi is None:
+                    continue                      # limits that move from row to row (± % of a reference) are not trended
+                worst, used = _worst(vals, lo, hi)
+                key = (str(task["asset_id"]), sub["key"], tst["code"], p["key"])
+                s_ = series.setdefault(key, {
+                    "system": {"id": str(task["asset_id"]), "code": task["system_code"], "name_en": task["system_name"]},
+                    "subject": {"key": sub["key"], "code": sub["code"], "name_en": sub["name_en"], "role": sub["role"], "grade": sub.get("grade")},
+                    "test": {"code": tst["code"], "name": tst["name"]},
+                    "param": {"key": p["key"], "name": p["name"], "unit": p.get("unit")}, "points": []})
+                s_["points"].append({"task_id": str(task["id"]), "number": task["number"], "performed_date": task["performed_date"],
+                                     "worst": worst, "mean": round(sum(vals) / len(vals), 6), "n": len(vals), "fails": fails,
+                                     "low": lo, "high": hi, "used_pct": used})
+    out = []
+    for s_ in series.values():
+        pts = s_["points"]
+        last = pts[-1]
+        lo, hi = last["low"], last["high"]
+        origin = pts[0]["performed_date"]
+        xs, ys = [(p["performed_date"] - origin).days for p in pts], [p["worst"] for p in pts]
+        fit = _fit(xs, ys)
+        crossing = slope = r2 = None
+        if fit:
+            r2 = round(_r2(xs, ys, *fit), 2)
+        if fit and r2 >= TREND_R2:
+            a, b = fit
+            slope = b * 365.25
+            target = hi if b > 0 and hi is not None else lo if b < 0 and lo is not None else None
+            if target is not None:
+                day = (target - a) / b
+                horizon = (t0 - origin).days + round(365.25 * TREND_YEARS)
+                if (last["performed_date"] - origin).days <= day <= horizon:
+                    crossing = origin + dt.timedelta(days=int(day))
+        near = (last["used_pct"] or 0) >= (100 / (1 + NEAR_LOW_PCT / 100) if hi is None else NEAR_PCT)
+        status = "fail" if last["fails"] else "near" if near else "trend" if crossing else "ok"
+        out.append({**s_, "low": lo, "high": hi, "used_pct": last["used_pct"], "slope_per_year": slope,
+                    "fit": {"from": origin, "a": fit[0], "b_per_day": fit[1], "r2": r2} if fit else None,
+                    "projected_crossing": crossing, "status": status})
+    rank = {"fail": 0, "near": 1, "trend": 2, "ok": 3}
+    out.sort(key=lambda x: (rank[x["status"]], -(x["used_pct"] or 0)))
+    return {"series": out, "counts": {k: sum(1 for x in out if x["status"] == k) for k in rank},
+            "near_pct": NEAR_PCT, "near_low_pct": NEAR_LOW_PCT, "trend_years": TREND_YEARS, "trend_r2": TREND_R2,
+            "systems": sorted({(x["system"]["code"], x["system"]["id"]) for x in out})}
+
+
+@endpoint(auth="tenant_user")
+def qual_trend(call: Call):
+    system = call.query.get("system_id")
+    if system:
+        a = call.tx.one("SELECT site_id FROM assets WHERE id = %s::uuid", system)
+        if not a:
+            raise not_found("Asset")
+        require_site(call, str(a["site_id"]))
+    sites = visible_site_ids(call)
+    if call.query.get("site_id"):
+        require_site(call, call.query["site_id"])
+        sites = [call.query["site_id"]]
+    out = qual_trends(call, sites, system, today(call))
+    out["systems"] = [{"code": c, "id": i} for c, i in out["systems"]]
+    return out
 
 
 # ------------------------------------------------------------------ interval recommendations
