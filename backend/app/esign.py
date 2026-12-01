@@ -32,6 +32,7 @@ STATEMENTS = {
     # calibration and maintenance work
     "template_approved": "I approve this template: its points, tolerances and method are correct for use.",
     "sent_to_vendor": "I confirm this asset has left for external calibration and must not be used until it returns.",
+    "qualification_test_signed": "I confirm this test was performed as recorded and its results are true and complete.",
     "qualification_completed": "I confirm this requalification was performed as recorded and the results are true and complete.",
     "qualification_reviewed": "Reviewed by: I have reviewed this requalification record and its evaluation against the acceptance criteria.",
     "calibration_completed": "I confirm this calibration was performed as recorded and the results are true and complete.",

@@ -3,6 +3,7 @@ results grid and its evaluation. Scheduling, tasks, signatures, review, escalati
 calibration and PM (routers/work.py)."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 from typing import Literal
 
@@ -341,6 +342,7 @@ def grid(call: Call, task: dict) -> dict:
                            "limits": {p["key"]: dict(zip(("low", "high"), qual.limits(p, t, s))) for p in t["parameters"]},
                            "rows": [{**r, "eval": e} for r, e in zip(rs, ev["rows"])]})
     return {"tests": tests, "subjects": subs, "blocks": blocks, "verdict_preview": qual.verdict(blocks),
+            "records": test_records(call, task, tests, blocks),
             "counts": {k: sum(1 for b in blocks if b["status"] == k) for k in
                        ("pass", "fail", "missing", "too_few_locations", "evidence_missing", "skipped")}}
 
@@ -369,7 +371,10 @@ class QualResultsIn(BaseModel):
 def save_blocks(call: Call, task: dict, blocks: list[dict], source: str = "manual") -> None:
     tests = {str(t["id"]): t for t in protocol_tests(call, str(task["template_id"]))}
     subs = {s["key"]: s for s in subjects(call, str(task["asset_id"]))}
+    signed = {str(r["test_id"]) for r in call.tx.q("SELECT test_id FROM qual_test_records WHERE task_id = %s AND status = 'signed'", task["id"])}
     for i, b in enumerate(blocks):
+        if b["test_id"] in signed:
+            continue                                  # a signed test is frozen; its rows are shown read-only
         t, s = tests.get(b["test_id"]), subs.get(b["subject"])
         if not t or not s or not qual.applies(t, s):
             raise bad(f"blocks.{i}", "This test does not apply to this subject.")
@@ -414,6 +419,7 @@ def put_qual_results(call: Call):
 
 class ReportIn(BaseModel):
     file_ids: list[str] = Field(min_length=1, max_length=20)
+    test_ids: list[str] | None = Field(default=None, max_length=100, description="the tests this report covers; default: all unsigned")
     first_page: int = Field(default=1, ge=1, le=500)
     last_page: int = Field(default=40, ge=1, le=500)
 
@@ -436,6 +442,12 @@ def read_report(call: Call):
         if not (f["mime"] == "application/pdf" or f["mime"].startswith("image/")):
             raise bad("file_ids", f"{f['filename']}: read a PDF or photos of the report.")
     task = task_detail(call, str(t["id"]))
+    g = task["qual"]
+    keep = {str(r["test_id"]) for r in g["records"] if r["status"] != "signed" and (not b.test_ids or str(r["test_id"]) in b.test_ids)}
+    if not keep:
+        raise bad("test_ids", "Choose at least one test that is not signed yet.")
+    task["qual"] = {**g, "tests": [x for x in g["tests"] if str(x["id"]) in keep],
+                    "blocks": [x for x in g["blocks"] if x["test_id"] in keep]}
     return run_qual_report(call, task, files, b.first_page, b.last_page)
 
 
@@ -562,6 +574,7 @@ def report_pdf(call: Call):
     ids = [str(r["file_id"]) for b in t["qual"]["blocks"] for r in b["rows"] if r.get("file_id")]
     if t.get("certificate"):
         ids.append(str(t["certificate"]["id"]))
+    ids += [str(r["report_file_id"]) for r in t["qual"]["records"] if r.get("report_file_id")]
     files = {str(f["id"]): f for f in call.tx.q("SELECT id, filename, sha256 FROM files WHERE id = ANY(%s::uuid[])", ids)} if ids else {}
     company = call.tx.val("SELECT name FROM tenants WHERE id = %s", call.tenant_id)
     data = render(t, company, files, today(call))
@@ -569,3 +582,227 @@ def report_pdf(call: Call):
                   {"format": "pdf", "status": t["status"], "verdict": t["verdict"]})
     name = f"Requalification-report_{t['number']}_{t['asset']['code']}.pdf"
     return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"'})
+
+
+# ================================================================== per-test records and signatures
+RECORD_SQL = ("SELECT r.*, v.name AS vendor_name, v.code AS vendor_code, f.filename AS report_filename, f.sha256 AS report_sha256,"
+              " s.statement AS sig_statement, s.user_email AS sig_email, s.record_hash AS sig_hash"
+              " FROM qual_test_records r LEFT JOIN vendors v ON v.id = r.vendor_id LEFT JOIN files f ON f.id = r.report_file_id"
+              " LEFT JOIN signatures s ON s.id = r.signature_id")
+
+
+def test_state(blocks: list[dict]) -> dict:
+    """What a test's blocks say: its verdict, and whether it can be signed."""
+    sts = [b["status"] for b in blocks]
+    incomplete = [s for s in sts if s in ("missing", "too_few_locations", "evidence_missing")]
+    empty = all(s == "skipped" for s in sts)
+    return {"verdict": "fail" if "fail" in sts else None if incomplete or empty else "pass",
+            "complete": not incomplete and not empty, "empty": empty, "incomplete": sorted(set(incomplete))}
+
+
+def test_records(call: Call, task: dict, tests: list[dict], blocks: list[dict]) -> list[dict]:
+    """One record per test that applies to this system; a test nobody has touched yet shows the task's defaults."""
+    rows = {str(r["test_id"]): r for r in call.tx.q(RECORD_SQL + " WHERE r.task_id = %s", task["id"])}
+    vendor = call.tx.one("SELECT name, code FROM vendors WHERE id = %s", task["vendor_id"]) if task.get("vendor_id") else None
+    out = []
+    for t in tests:
+        bl = [b for b in blocks if b["test_id"] == str(t["id"])]
+        if not bl:
+            continue
+        r = rows.get(str(t["id"]))
+        rec = dict(r) if r else {
+            "id": None, "task_id": task["id"], "test_id": t["id"], "performed_date": None, "performer": task.get("performer") or "internal",
+            "vendor_id": task.get("vendor_id") if task.get("performer") == "external" else None,
+            "vendor_name": vendor["name"] if vendor and task.get("performer") == "external" else None,
+            "performed_by_name": None, "report_no": None, "report_file_id": None, "report_filename": None, "remarks": None,
+            "status": "open", "verdict": None, "signature_id": None, "signed_at": None, "signed_by_name": None, "source": "normal"}
+        rec.update({"test_code": t["code"], "test_name": t["name"], "required": t["required"], "state": test_state(bl)})
+        out.append(rec)
+    return out
+
+
+def _record_task(call: Call, check_edit: bool = True) -> tuple[dict, dict]:
+    from .work import _require_editable, _task
+    t = _task(call, call.path["task_id"])
+    if t["kind"] != "qualification":
+        raise bad("kind", "This is not a qualification task.")
+    if check_edit:
+        _require_editable(call, t)
+    tst = call.tx.one("SELECT * FROM qual_tests WHERE id = %s::uuid AND template_id = %s", call.path.get("test_id"), t["template_id"]) \
+        if call.path.get("test_id") else None
+    if call.path.get("test_id") and not tst:
+        raise not_found("Test")
+    return t, tst
+
+
+class RecordIn(BaseModel):
+    performed_date: dt.date | None = None
+    performer: Literal["internal", "external"] = "internal"
+    vendor_id: str | None = None
+    performed_by_name: str | None = Field(default=None, max_length=160)
+    report_no: str | None = Field(default=None, max_length=120)
+    report_file_id: str | None = None
+    remarks: str | None = Field(default=None, max_length=2000)
+
+
+def _check_record(call: Call, b: dict) -> None:
+    from .work import today
+    if b.get("performed_date") and b["performed_date"] > today(call):
+        raise bad("performed_date", "The date cannot be in the future.")
+    if b.get("vendor_id") and not call.tx.val("SELECT 1 FROM vendors WHERE id = %s::uuid", b["vendor_id"]):
+        raise bad("vendor_id", "Choose the contractor from the vendor list.")
+    if b.get("report_file_id") and not call.tx.val("SELECT 1 FROM files WHERE id = %s::uuid", b["report_file_id"]):
+        raise bad("report_file_id", "Upload the report again.")
+
+
+def _upsert_record(call: Call, t: dict, test_id: str, fields: dict) -> None:
+    cur = call.tx.one("SELECT * FROM qual_test_records WHERE task_id = %s AND test_id = %s::uuid", t["id"], test_id)
+    if cur and cur["status"] == "signed":
+        raise ApiError(409, "signed", "This test is signed. Reopen it to change its record.")
+    if fields.get("performer") == "internal":
+        fields["vendor_id"] = None
+    if cur:
+        sets = ", ".join(f"{k} = %s" for k in fields)
+        call.tx.x(f"UPDATE qual_test_records SET {sets} WHERE id = %s", *fields.values(), cur["id"])
+    else:
+        base = {"performer": t["performer"], "vendor_id": t["vendor_id"] if t["performer"] == "external" else None}
+        base.update(fields)
+        if base.get("performer") == "internal":
+            base["vendor_id"] = None
+        cols = ", ".join(base)
+        call.tx.x(f"INSERT INTO qual_test_records (tenant_id, task_id, test_id, {cols}) VALUES (%s, %s, %s::uuid, "
+                  + ", ".join(["%s"] * len(base)) + ")", call.tenant_id, t["id"], test_id, *base.values())
+    if t["status"] == "open":
+        call.tx.x("UPDATE tasks SET status = 'in_progress' WHERE id = %s AND status = 'open'", t["id"])
+
+
+@endpoint(auth="tenant_user", body=RecordIn)
+def put_test_record(call: Call):
+    """Save one test's record: date, in-house or contractor, who, the report and remarks."""
+    from .work import task_detail
+    t, tst = _record_task(call)
+    b = call.body.model_dump()
+    _check_record(call, b)
+    b = {k: (clean(v) if isinstance(v, str) else v) for k, v in b.items()}
+    _upsert_record(call, t, str(tst["id"]), b)
+    return task_detail(call, str(t["id"]))
+
+
+class ApplyIn(BaseModel):
+    test_ids: list[str] = Field(min_length=1, max_length=100)
+    fields: list[Literal["performed_date", "performer", "performed_by_name", "report_no", "report_file_id"]] = Field(min_length=1)
+    values: RecordIn
+
+
+@endpoint(auth="tenant_user", body=ApplyIn)
+def apply_test_records(call: Call):
+    """Give several tests the same date, contractor, report: one contractor visit is still one entry."""
+    from .work import task_detail
+    t, _ = _record_task(call)
+    b: ApplyIn = call.body
+    vals = b.values.model_dump()
+    _check_record(call, vals)
+    fields = {}
+    for f in b.fields:
+        fields[f] = clean(vals[f]) if isinstance(vals[f], str) else vals[f]
+        if f == "performer":
+            fields["vendor_id"] = vals["vendor_id"]
+    if fields.get("performer") == "external" and not fields.get("vendor_id"):
+        raise bad("vendor_id", "Choose the contractor.")
+    ids = {str(x["id"]) for x in protocol_tests(call, str(t["template_id"]))}
+    signed = {str(r["test_id"]) for r in call.tx.q("SELECT test_id FROM qual_test_records WHERE task_id = %s AND status = 'signed'", t["id"])}
+    for tid in b.test_ids:
+        if tid not in ids:
+            raise bad("test_ids", "One of the tests is not in this protocol.")
+        if tid in signed:
+            continue
+        _upsert_record(call, t, tid, dict(fields))
+    return task_detail(call, str(t["id"]))
+
+
+def _test_results(call: Call, task_id, test_id) -> list[dict]:
+    return [{"subject": str(r["asset_id"] or r["room_id"]), "seq": r["seq"], "location": r["location"], "vals": r["vals"],
+             "outcome": r["outcome"], "file_id": str(r["file_id"]) if r["file_id"] else None}
+            for r in call.tx.q("SELECT * FROM qual_results WHERE task_id = %s AND test_id = %s ORDER BY coalesce(asset_id, room_id), seq",
+                               task_id, test_id)]
+
+
+class SignTestIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=200)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@endpoint(auth="tenant_user", body=SignTestIn)
+def sign_test(call: Call):
+    """Sign one test: its record and results are frozen; a failed test opens the impact assessment (and, by the company
+    rule, the deviation) at once."""
+    from .. import esign
+    from .work import open_impact, open_oot_deviation, settings_of, task_detail
+    t, tst = _record_task(call)
+    g = grid(call, t)
+    rec = next((r for r in g["records"] if str(r["test_id"]) == str(tst["id"])), None)
+    if not rec:
+        raise bad("test_id", "This test does not apply to this system.")
+    if rec["status"] == "signed":
+        raise ApiError(409, "signed", "This test is already signed.")
+    problems = []
+    st = rec["state"]
+    if st["empty"]:
+        problems.append("qual_test_empty")
+    problems += [f"qual_{k}" for k in st["incomplete"]]
+    if not rec["id"] or not rec["performed_date"]:
+        problems.append("performed_date")
+    if rec["performer"] == "external" and not rec["vendor_id"]:
+        problems.append("vendor")
+    if rec["performer"] == "external" and t["certificate_required"] and not rec["report_file_id"]:
+        problems.append("qual_report_file")
+    if problems:
+        raise ApiError(422, "incomplete", "This test is not ready to sign.", extra={"problems": problems})
+    label = f"{t['number']} {tst['code']}"
+    b: SignTestIn = call.body
+    signer = esign.verify_signer(call, b.email, b.password, entity="qual_test_records", record_id=str(rec["id"]), label=label,
+                                 meaning="qualification_test_signed")
+    name = rec["performed_by_name"] or (call.user["full_name"] if rec["performer"] == "internal" else None)
+    rhash = esign.record_hash({
+        "task": t["number"], "test": {k: tst[k] for k in ("id", "code", "name")},
+        "record": {"performed_date": rec["performed_date"], "performer": rec["performer"], "vendor_id": rec["vendor_id"],
+                   "performed_by_name": name, "report_no": rec["report_no"], "report_file_id": rec["report_file_id"],
+                   "remarks": rec["remarks"]},
+        "results": _test_results(call, t["id"], tst["id"]), "verdict": st["verdict"]})
+    sig = esign.record(call, signer=signer, entity="qual_test_records", record_id=str(rec["id"]), label=label,
+                       meaning="qualification_test_signed", rhash=rhash, reason=b.reason)
+    if name != rec["performed_by_name"]:
+        call.tx.x("UPDATE qual_test_records SET performed_by_name = %s WHERE id = %s", name, rec["id"])
+    call.tx.x("UPDATE qual_test_records SET status = 'signed', verdict = %s, signature_id = %s, signed_at = now(), signed_by = %s,"
+              " signed_by_name = %s WHERE id = %s", st["verdict"], sig["id"], call.user["id"], call.user["full_name"], rec["id"])
+    impact = dev = None
+    if st["verdict"] == "fail":
+        a = call.tx.one("SELECT * FROM assets WHERE id = %s", t["asset_id"])
+        if not call.tx.val("SELECT 1 FROM impact_assessments WHERE task_id = %s", t["id"]):
+            tt = {**t, "performed_date": rec["performed_date"]}
+            impact = open_impact(call, tt, a)
+            if a["gmp_criticality"] in settings_of(call).get("deviation_on_oot", []) and not call.tx.val(
+                    "SELECT 1 FROM deviations WHERE task_id = %s AND kind = 'oot'", t["id"]):
+                dev = open_oot_deviation(call, tt, a, "fail", impact, detail=f"test {tst['code']} – {tst['name']} failed")
+    out = task_detail(call, str(t["id"]))
+    out["impact_created"], out["deviation_created"] = impact, dev
+    return out
+
+
+class ReopenIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@endpoint(auth="tenant_user", body=ReopenIn)
+def reopen_test(call: Call):
+    """Reopen a signed test to correct it. Its signature stays in the signature log; the test must be signed again."""
+    from .work import task_detail
+    t, tst = _record_task(call)
+    rec = call.tx.one("SELECT * FROM qual_test_records WHERE task_id = %s AND test_id = %s", t["id"], tst["id"])
+    if not rec or rec["status"] != "signed":
+        raise ApiError(409, "not_signed", "This test is not signed.")
+    call.tx.reason(call.body.reason.strip())
+    call.tx.x("UPDATE qual_test_records SET status = 'open', verdict = NULL, signature_id = NULL, signed_at = NULL, signed_by = NULL,"
+              " signed_by_name = NULL WHERE id = %s", rec["id"])
+    return task_detail(call, str(t["id"]))

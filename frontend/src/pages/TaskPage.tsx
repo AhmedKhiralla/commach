@@ -1,5 +1,6 @@
 // One calibration task: accept, send to the vendor, record readings and standards, read the certificate with AI,
 // complete and sign, review (four eyes), cancel.
+import { QualTests } from "../components/QualTests";
 import { QualGrid, ReportDialog, applyReport, toBody as qualBody, toEdit as qualEdit, validGrid, type EditState, type QGrid } from "../components/QualGrid";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -161,6 +162,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
   const [qdirty, setQdirty] = useState(false);
   const [qai, setQai] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  const [qreport, setQreport] = useState<{ test_ids: string[]; file_id: string; report_no: string | null } | null>(null);
   const [dialog, setDialog] = useState<null | "complete" | "send" | "review" | "cancel" | "reschedule" | "reschedule-pp">(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -216,6 +218,12 @@ export function TaskPage({ taskId }: { taskId: string }) {
     try {
       let out = await put<Task>(`/api/tasks/${x.id}/results`, body());
       if (isQ && x.qual && qdirty) out = await put<Task>(`/api/tasks/${x.id}/qual-results`, { ...qualBody(x.qual, qedit), ...(qai ? { source: "ai", ai_suggestion_id: qai } : {}) });
+      if (isQ && qreport?.test_ids.length) {
+        // the report the AI read is the record of the tests it covered
+        out = await post<Task>(`/api/tasks/${x.id}/qual-tests/apply`, { test_ids: qreport.test_ids,
+          fields: ["report_file_id", ...(qreport.report_no ? ["report_no"] : [])], values: { report_file_id: qreport.file_id, report_no: qreport.report_no } });
+        setQreport(null);
+      }
       setQai(null);
       setData(out); if (!quiet) toast(t("task.saved")); return out;
     }
@@ -408,7 +416,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
           <section className="panel">
             <div className="panel-head"><h3>{t("task.record")}</h3></div>
             <div className="panel-body">
-              <div className="grid-3">
+              {isQ && <p className="small muted">{t("qt.recordLead")}</p>}
+              {!isQ && <div className="grid-3">
                 <TextField label={t("task.performed_date")} type="date" max={today} value={rec.performed_date} onChange={(v) => setR("performed_date", v)} disabled={!edit} />
                 <TextField label={t("task.performed_by")} value={rec.performed_by_name} onChange={(v) => setR("performed_by_name", v)} disabled={!edit} maxLength={160} />
                 {isPm && <TextField label={t("pmt.manHours")} inputMode="decimal" dir="ltr" value={rec.man_hours} onChange={(v) => setR("man_hours", v)} disabled={!edit}
@@ -426,7 +435,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
                   <input ref={fileRef} type="file" hidden accept="application/pdf,image/*" capture="environment"
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCert(f); e.target.value = ""; }} />
                 </div></>}
-              </div>
+              </div>}
               <div className="field" style={{ marginTop: 14 }}>
                 <label htmlFor="task-remarks">{t("task.remarks")}</label>
                 <textarea id="task-remarks" className="textarea" value={rec.remarks} disabled={!edit} maxLength={4000} onChange={(e) => setR("remarks", e.target.value)} />
@@ -437,9 +446,12 @@ export function TaskPage({ taskId }: { taskId: string }) {
           {isQ && x.qual ? <>
             {qdirty && <Notice>{t("qg.unsaved")}</Notice>}
             {qai && <Notice><LuSparkles aria-hidden /> {t("qr.applied")}</Notice>}
+            <QualTests taskId={x.id} grid={x.qual} edit={edit} onTask={(out) => setData(out)}
+              beforeSign={async () => { if (anyDirty || qreport) await save(true); }} />
             <QualGrid grid={x.qual} edit={edit} value={qedit} onChange={(e) => { setQedit(e); setQdirty(true); }} />
             {reading && <ReportDialog taskId={x.id} grid={x.qual} report={cert ? { id: cert.id, filename: cert.filename } : null} onClose={() => setReading(false)}
-              onRead={(r) => { setQedit(applyReport(qedit, r)); setQai(r.suggestion.id); setQdirty(true); setReading(false); toast(t("qr.applied")); }} />}
+              onRead={(r) => { setQedit(applyReport(qedit, r)); setQai(r.suggestion.id); setQdirty(true); setReading(false); toast(t("qr.applied"));
+                if (r.file_id && r.test_ids?.length) setQreport({ test_ids: r.test_ids, file_id: r.file_id, report_no: r.report_no }); }} />}
           </> : isPm ? <>
             <PmChecklist rows={rows} edit={edit} template={x.template} onChange={(r) => { setRows(r); setDirty(true); }} />
             <PmParts parts={parts} edit={edit} suggested={x.template?.spare_parts ?? []} onChange={(p) => { setParts(p); setDirty(true); }} />

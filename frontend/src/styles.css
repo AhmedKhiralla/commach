@@ -2044,3 +2044,15 @@ a.cm-tree-name:hover { color: var(--brand); text-decoration: underline; }
 .cm-legend .sw.mean { border-top: 2px dashed var(--text-3, #999); height: 0; border-radius: 0; vertical-align: 3px; }
 .cm-legend .sw.alert { border-top: 2px dotted var(--warn); height: 0; border-radius: 0; vertical-align: 3px; }
 .cm-legend .sw.proj { border-top: 2px dashed var(--warn); height: 0; border-radius: 0; vertical-align: 3px; }
+
+/* per-test records */
+.cm-qt .cm-qt-check { width: 28px; }
+.cm-qt-rep { max-width: 150px; white-space: nowrap; }
+.cm-qt-rep span { overflow: hidden; text-overflow: ellipsis; }
+.cm-qt-act { text-align: end; }
+.cm-qt-signed td { background: color-mix(in srgb, var(--ok-soft) 45%, transparent); }
+.cm-qt-field { display: flex; gap: 8px; align-items: flex-start; }
+.cm-qt-field > .field, .cm-qt-field > .grow { flex: 1; }
+.cm-qt-field.off { opacity: .45; }
+.cm-qt-use { margin-top: 30px; }
+.cm-qr-tests { border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; margin: 0; }

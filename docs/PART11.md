@@ -32,8 +32,11 @@ values, and **every field the person corrected** (AI value → final value). The
 ### Calibration records (Phase 2)
 
 - Qualification protocols are approved and versioned like templates; their tests are frozen by a trigger once
-  approved. A requalification record (results per test, subject and location, evidence files) is signed
-  (`qualification_completed`, `qualification_reviewed`); the signature hash covers every result row.
+  approved. Each test of a requalification has its own record (date, in-house or contractor, who, report) and is
+  signed by the person who recorded it (`qualification_test_signed`; the hash covers the record and that test's
+  results). A trigger freezes a signed test's record and results; reopening it needs a reason (audit trail) and a new
+  signature, while the old signature stays in the log. The task is then completed and reviewed
+  (`qualification_completed`, `qualification_reviewed`); that signature hash covers every result row.
 - An approved instrument risk assessment is frozen by a database trigger; a change is a new version with its reason,
   approved again by QA (`risk_approved`). The signature hash covers the scores, criticality, interval, critical
   parameters, rationale and the rule-based proposal shown to the approver.

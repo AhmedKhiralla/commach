@@ -118,15 +118,22 @@ def render(t: dict, company: str, files: dict, today: dt.date) -> bytes:
     if t["performer"] == "external" and t.get("vendor_name"):
         perf += f" – {t['vendor_name']}"
     rep = t.get("certificate")
+    recs = {str(r["test_id"]): r for r in g.get("records") or []}
+    dates = sorted({r["performed_date"] for r in recs.values() if r.get("performed_date")})
+    who = sorted({(r.get("vendor_name") + " (contractor)") if r["performer"] == "external" and r.get("vendor_name")
+                  else (r.get("performed_by_name") or "In-house") + " (in-house)" for r in recs.values() if r.get("performed_date")})
+    reports = sorted({f"{r.get('report_no') or ''} {r.get('report_filename') or ''}".strip() for r in recs.values()
+                      if r.get("report_no") or r.get("report_filename")})
     kv([("System", f"{a['code']} – {a['name_en']}"), ("Class / site", f"{a['class_name_en']} · {t['site_code']}"),
         ("Protocol", f"{tpl.get('code') or '–'} v{tpl.get('version') or '–'} – {tpl.get('title') or ''}"
          + (f" (approved {tpl['approved_at']:%Y-%m-%d} by {tpl.get('approved_by_name') or '–'})" if tpl.get("approved_at") else "")),
         ("Interval", f"Every {sch['interval_value']} {UNIT.get(sch['interval_unit'], sch['interval_unit'])}{'s' if sch['interval_value'] != 1 else ''}"
          if sch else "–"),
-        ("Due / performed", f"Due {t['due_date']} · performed {t['performed_date'] or 'not yet'}"),
-        ("Performed by", perf + (f" · {t['performed_by_name']}" if t.get("performed_by_name") and t["performed_by_name"] != t.get("vendor_name") else "")),
-        ("Contractor report", (f"No. {t['certificate_no']} · " if t.get("certificate_no") else "")
-         + (f"{rep['filename']} (SHA-256 {rep['sha256'][:16]}…)" if rep else "not attached"))])
+        ("Due / performed", f"Due {t['due_date']} · " + (f"tests performed {dates[0]}" + (f" to {dates[-1]}" if len(dates) > 1 else "")
+                                                        if dates else "not performed yet")),
+        ("Performed by", "; ".join(who) or perf),
+        ("Reports", "; ".join(reports) or ((f"No. {t['certificate_no']} · " if t.get("certificate_no") else "")
+                                           + (f"{rep['filename']}" if rep else "none attached")))])
 
     # ---------------------------------------------------------------- 2. scope
     story.append(Paragraph("2. Scope", h2))
@@ -208,6 +215,23 @@ def render(t: dict, company: str, files: dict, today: dt.date) -> bytes:
             meta.append("Acceptance: " + ("visual check" if x["result_type"] == "visual" else "pass/fail")
                         + ("; evidence required" if x.get("evidence") == "required" else ""))
         head.append(P(" · ".join(meta), small))
+        r = recs.get(str(x["id"]))
+        if r:
+            rline = [f"Performed {r['performed_date'] or '–'}",
+                    (f"{r.get('vendor_name') or 'contractor'} (contractor)" + (f", {r['performed_by_name']}" if r.get("performed_by_name")
+                                                                             and r["performed_by_name"] != r.get("vendor_name") else ""))
+                    if r["performer"] == "external" else f"{r.get('performed_by_name') or '–'} (in-house)"]
+            if r.get("report_no") or r.get("report_filename"):
+                rline.append("report " + " ".join(x_ for x_ in (r.get("report_no"), r.get("report_filename")) if x_))
+            if r["status"] == "signed":
+                rline.append(f"signed by {r.get('signed_by_name') or '–'}" + (f" {r['signed_at']:%Y-%m-%d %H:%M} UTC" if r.get("signed_at") else "")
+                            + (" (demo)" if r.get("source") == "demo" and not r.get("signature_id") else ""))
+            else:
+                rline.append("NOT SIGNED")
+            head.append(Paragraph(escape(" · ".join(rline)), ParagraphStyle("rl", parent=small, textColor=colors.HexColor("#333333")
+                                                                       if r["status"] == "signed" else red)))
+            if r.get("remarks"):
+                head.append(P(f"Remarks: {r['remarks']}", small))
         if x["result_type"] == "values":
             params = x["parameters"]
             first = [32 * mm, 26 * mm]
@@ -293,6 +317,9 @@ def render(t: dict, company: str, files: dict, today: dt.date) -> bytes:
 
     # ---------------------------------------------------------------- 6. evidence
     ev_rows = [(r.get("filename"), str(r["file_id"])) for b in g["blocks"] for r in b["rows"] if r.get("file_id")]
+    for r in recs.values():
+        if r.get("report_file_id"):
+            ev_rows.insert(0, (r.get("report_filename"), str(r["report_file_id"])))
     if rep:
         ev_rows.insert(0, (rep["filename"], str(rep["id"])))
     if ev_rows:
@@ -315,6 +342,18 @@ def render(t: dict, company: str, files: dict, today: dt.date) -> bytes:
             sigs.append((label, "<br/>".join(escape(x) for x in (
                 f"{s['user_name']} <{s['user_email']}> · {s['signed_at']:%Y-%m-%d %H:%M} UTC", f"Meaning: {s['statement']}",
                 f"Record SHA-256: {s['record_hash']}"))))
+    tsig = [r for r in recs.values() if r["status"] == "signed" and r.get("signature_id")]
+    if tsig:
+        rows = [[P(h, cellb) for h in ("Test", "Signed by", "Date (UTC)", "Record SHA-256")]]
+        for r in sorted(tsig, key=lambda r: r["test_code"]):
+            rows.append([P(r["test_code"], small), P(f"{r.get('signed_by_name')} <{r.get('sig_email') or ''}>", small),
+                         P(f"{r['signed_at']:%Y-%m-%d %H:%M}", small), P(r.get("sig_hash") or "–", tiny)])
+        tb = Table(rows, colWidths=[24 * mm, 58 * mm, 28 * mm, W - 110 * mm], repeatRows=1)
+        tb.setStyle(TableStyle(style(head_row=True)))
+        story.append(P("Each test is signed by the person who recorded it: “I confirm this test was performed as recorded and its "
+                       "results are true and complete.”", small))
+        story.append(tb)
+        story.append(Spacer(1, 4))
     if sigs:
         tb = Table([[P(k, cellb), Paragraph(v, small)] for k, v in sigs],
                    colWidths=[45 * mm, W - 45 * mm])

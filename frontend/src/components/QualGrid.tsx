@@ -7,6 +7,7 @@ import { Badge, Button, Notice, Sheet, useToast, errorText } from "./ui";
 import { post, upload } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { StringKey } from "../lib/strings";
+import type { QRecord } from "./QualTests";
 
 export interface QParam { key: string; name: string; unit: string | null; optional?: boolean;
   criteria: { mode?: string; low?: number; high?: number; ref?: string; minus?: number; plus?: number; by_grade?: Record<string, { low?: number; high?: number }>;
@@ -25,7 +26,7 @@ export interface QRow { seq: number; location: string | null; vals: Record<strin
 export interface QBlock { test_id: string; subject: string; status: BlockStatus; required_locations: number; warning: string | null;
   limits: Record<string, { low: number | null; high: number | null }>; rows: QRow[] }
 export interface QGrid { tests: QTest[]; subjects: QSubject[]; blocks: QBlock[]; verdict_preview: "pass" | "fail" | null;
-  counts: Record<BlockStatus, number> }
+  counts: Record<BlockStatus, number>; records?: QRecord[] }
 
 export interface ERow { seq: number; location: string; vals: Record<string, string>; outcome: "pass" | "fail" | null; file_id: string | null;
   filename: string | null; notes: string }
@@ -52,7 +53,8 @@ export function toEdit(g: QGrid, pad: boolean): EditState {
 
 export function toBody(g: QGrid, e: EditState) {
   const num = (v: string) => { const x = v.trim().replace(",", "."); return x === "" || Number.isNaN(Number(x)) ? null : Number(x); };
-  return { blocks: g.blocks.map((b) => ({ test_id: b.test_id, subject: b.subject,
+  const signed = new Set((g.records ?? []).filter((r) => r.status === "signed").map((r) => r.test_id));
+  return { blocks: g.blocks.filter((b) => !signed.has(b.test_id)).map((b) => ({ test_id: b.test_id, subject: b.subject,
     rows: (e[bkey(b)] ?? []).map((r) => ({ seq: r.seq, location: r.location.trim() || null, outcome: r.outcome, file_id: r.file_id, notes: r.notes.trim() || null,
       vals: Object.fromEntries(Object.entries(r.vals).map(([k, v]) => [k, num(v)])) })) })) };
 }
@@ -71,7 +73,8 @@ function cellState(v: string, lo: number | null, hi: number | null): "pass" | "f
   return (lo === null || n >= lo - 1e-12) && (hi === null || n <= hi + 1e-12) ? "pass" : "fail";
 }
 
-export function QualGrid({ grid, edit, value, onChange }: { grid: QGrid; edit: boolean; value: EditState; onChange: (e: EditState) => void }) {
+export function QualGrid({ grid, edit: editAll, value, onChange }: { grid: QGrid; edit: boolean; value: EditState; onChange: (e: EditState) => void }) {
+  const signedTests = new Set((grid.records ?? []).filter((r) => r.status === "signed").map((r) => r.test_id));
   const { t, lang, qty } = useI18n();
   const toast = useToast();
   const [hidePassed, setHidePassed] = useState(false);
@@ -123,6 +126,8 @@ export function QualGrid({ grid, edit, value, onChange }: { grid: QGrid; edit: b
             {blocks.map((b) => {
               const tst = tests[b.test_id];
               const key = bkey(b);
+              const locked = signedTests.has(b.test_id);
+              const edit = editAll && !locked;            // a signed test is frozen until it is reopened
               const rows = value[key] ?? [];
               const values = tst.result_type === "values";
               const evid = tst.evidence !== "none";
@@ -137,6 +142,7 @@ export function QualGrid({ grid, edit, value, onChange }: { grid: QGrid; edit: b
                     {!tst.required && <span className="small subtle">· {t("qg.optional")}</span>}
                     <span className="spacer" />
                     {need && <span className="small muted">{need}</span>}
+                    {locked && <Badge tone="ok">{t("qt.signed")}</Badge>}
                     <Badge tone={ST_TONE[b.status]} dot>{t(`qg.st.${b.status}` as StringKey)}</Badge>
                   </div>
                   {(tst.method_ref || tst.notes) && <div className="small subtle cm-qg-ref">{[tst.method_ref, tst.notes].filter(Boolean).join(" · ")}</div>}
@@ -218,7 +224,7 @@ export function QualGrid({ grid, edit, value, onChange }: { grid: QGrid; edit: b
 }
 
 // ------------------------------------------------------------------ AI reading of the contractor's report
-export interface ReportOut { suggestion: { id: string }; blocks: { test_id: string; subject: string; rows: QRow[] }[];
+export interface ReportOut { test_ids?: string[]; file_id?: string | null; suggestion: { id: string }; blocks: { test_id: string; subject: string; rows: QRow[] }[];
   unmatched: { test: string | null; printed: string; location: string }[]; disagree: { test: string; subject: string; location: string | null; commach: string; report: string }[];
   pages: { page: number; kind: string; title?: string | null }[]; report_no: string | null; notes: string; pages_read: number }
 
@@ -244,6 +250,8 @@ export function ReportDialog({ taskId, report, grid, onClose, onRead }: { taskId
   const ref = useRef<HTMLInputElement>(null);
   const tests = Object.fromEntries(grid.tests.map((x) => [x.id, x]));
   const subs = Object.fromEntries(grid.subjects.map((x) => [x.key, x]));
+  const openTests = (grid.records ?? []).filter((r) => r.status !== "signed");
+  const [pick, setPick] = useState<Set<string>>(new Set((openTests.some((r) => r.performer === "external") ? openTests.filter((r) => r.performer === "external") : openTests).map((r) => r.test_id)));
   const add = async (list: FileList) => {
     setBusy("upload"); setErr(null);
     try {
@@ -255,7 +263,9 @@ export function ReportDialog({ taskId, report, grid, onClose, onRead }: { taskId
   const read = async () => {
     setBusy("read"); setErr(null);
     try {
-      setOut(await post<ReportOut>(`/api/tasks/${taskId}/qual-report`, { file_ids: files.map((f) => f.id), first_page: Number(first) || 1, last_page: Number(last) || 40 }));
+      const r = await post<ReportOut>(`/api/tasks/${taskId}/qual-report`, { file_ids: files.map((f) => f.id), first_page: Number(first) || 1,
+        last_page: Number(last) || 40, ...(grid.records ? { test_ids: [...pick] } : {}) });
+      setOut({ ...r, test_ids: [...pick], file_id: files[0]?.id ?? null });
     } catch (e) { setErr(errorText(e, t)); } finally { setBusy(null); }
   };
   const values = out ? out.blocks.reduce((n, b) => n + b.rows.length, 0) : 0;
@@ -271,13 +281,21 @@ export function ReportDialog({ taskId, report, grid, onClose, onRead }: { taskId
             <Button size="sm" icon={<LuPlus />} busy={busy === "upload"} onClick={() => ref.current?.click()}>{t("qr.add")}</Button>
             <input ref={ref} type="file" hidden multiple accept="application/pdf,image/*" onChange={(e) => { if (e.target.files?.length) add(e.target.files); e.target.value = ""; }} />
           </div>
+          {openTests.length > 0 && <fieldset className="cm-qr-tests">
+            <legend className="field-label">{t("qr.tests")}</legend>
+            <div className="row wrap" style={{ gap: "4px 14px" }}>
+              {openTests.map((r) => <label key={r.test_id} className="small row" style={{ gap: 4 }}>
+                <input type="checkbox" checked={pick.has(r.test_id)} onChange={() => setPick((x) => { const n = new Set(x); if (n.has(r.test_id)) n.delete(r.test_id); else n.add(r.test_id); return n; })} />
+                <span className="mono-id">{r.test_code}</span></label>)}
+            </div>
+          </fieldset>}
           <div className="row wrap" style={{ gap: 8, alignItems: "flex-end" }}>
             <label className="field" style={{ maxWidth: 120 }}><span className="field-label">{t("qr.first")}</span>
               <input className="input" inputMode="numeric" value={first} onChange={(e) => setFirst(e.target.value)} /></label>
             <label className="field" style={{ maxWidth: 120 }}><span className="field-label">{t("qr.last")}</span>
               <input className="input" inputMode="numeric" value={last} onChange={(e) => setLast(e.target.value)} /></label>
             <span className="small muted grow">{t("qr.pagesHint")}</span>
-            <Button variant="primary" busy={busy === "read"} disabled={!files.length} onClick={read}>{busy === "read" ? t("qr.reading") : t("qr.read")}</Button>
+            <Button variant="primary" busy={busy === "read"} disabled={!files.length || (openTests.length > 0 && !pick.size)} onClick={read}>{busy === "read" ? t("qr.reading") : t("qr.read")}</Button>
           </div>
           {out && <>
             <Notice tone={values ? "ok" : "warn"}>{t("qr.summary", { values, blocks: out.blocks.length, pages: out.pages_read })}{out.report_no ? ` · ${out.report_no}` : ""}</Notice>

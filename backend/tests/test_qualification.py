@@ -175,10 +175,59 @@ def test_requalification_flow(plant):
     rows[3]["vals"]["p05"] = 5200
     status, t, _ = admin.put(f"/api/tasks/{tid}/qual-results", {"blocks": [{"test_id": pc["test_id"], "subject": pc["subject"], "rows": rows}]})
     assert t["qual"]["verdict_preview"] == "fail"
+    # every test has its own record and signature: nothing is signed yet
+    status, err, _ = admin.post(f"/api/tasks/{tid}/complete", sig())
+    assert status == 422 and any(p.startswith("qual_unsigned:") for p in err["error"]["problems"]), err
+    tid_of = {x["code"]: x["id"] for x in t["qual"]["tests"]}
+    status, err, _ = admin.post(f"/api/tasks/{tid}/qual-tests/{tid_of['RM-PC-R']}/sign", sig())
+    assert status == 422 and "performed_date" in err["error"]["problems"]
+    # one contractor visit covers most tests; temperature and humidity come from engineering a few days later
+    _, vendors, _ = admin.get("/api/vendors")
+    vendor = vendors["items"][0]["id"]
+    status, rep = admin.upload("contractor-report.pdf", _tiny_pdf(), "certificate")
+    assert status == 200, rep
+    contractor = [x["test_id"] for x in t["qual"]["records"] if x["test_code"] not in ("RM-TEMP", "RM-RH")]
+    visit = str(dt.date.today() - dt.timedelta(days=5))
+    status, t, _ = admin.post(f"/api/tasks/{tid}/qual-tests/apply", {
+        "test_ids": contractor, "fields": ["performed_date", "performer", "report_no", "report_file_id"],
+        "values": {"performed_date": visit, "performer": "external", "vendor_id": vendor, "report_no": "CAS-RQ-77", "report_file_id": rep["id"]}})
+    assert status == 200, t
+    recs = {r["test_code"]: r for r in t["qual"]["records"]}
+    assert recs["RM-PC-R"]["performed_date"] == visit and recs["RM-PC-R"]["vendor_id"] == vendor and recs["RM-PC-R"]["report_filename"]
+    assert recs["RM-TEMP"]["performed_date"] is None
+    for code in ("RM-TEMP", "RM-RH"):
+        status, t, _ = admin.put(f"/api/tasks/{tid}/qual-tests/{tid_of[code]}", {"performed_date": str(dt.date.today()), "performer": "internal",
+                                                                                "performed_by_name": "Eng. Karim (BMS)"})
+        assert status == 200, t
+    # signing the failed test opens the impact assessment and the deviation at once
+    status, out, _ = admin.post(f"/api/tasks/{tid}/qual-tests/{tid_of['RM-PC-R']}/sign", sig())
+    assert status == 200, out
+    assert out["impact_created"]["number"].startswith("IA-") and out["deviation_created"]["number"].startswith("DEV-")
+    rec = next(r for r in out["qual"]["records"] if r["test_code"] == "RM-PC-R")
+    assert rec["status"] == "signed" and rec["verdict"] == "fail" and rec["signed_by_name"] and rec["sig_statement"].startswith("I confirm this test")
+    # a signed test is frozen: its record and results do not change
+    assert admin.put(f"/api/tasks/{tid}/qual-tests/{tid_of['RM-PC-R']}", {"performed_date": visit, "performer": "internal"})[0] == 409
+    rows[3]["vals"]["p05"] = 100
+    _, t, _ = admin.put(f"/api/tasks/{tid}/qual-results", {"blocks": [{"test_id": pc["test_id"], "subject": pc["subject"], "rows": rows}]})
+    assert next(b for b in t["qual"]["blocks"] if b["test_id"] == pc["test_id"] and b["subject"] == pc["subject"])["status"] == "fail"
+    # reopened with a reason, it can be corrected and is signed again; no second impact assessment
+    assert admin.post(f"/api/tasks/{tid}/qual-tests/{tid_of['RM-PC-R']}/reopen", {"reason": "x"})[0] == 422
+    status, t, _ = admin.post(f"/api/tasks/{tid}/qual-tests/{tid_of['RM-PC-R']}/reopen", {"reason": "Location 4 transcribed from the wrong sheet"})
+    assert status == 200 and next(r for r in t["qual"]["records"] if r["test_code"] == "RM-PC-R")["status"] == "open"
+    rows[3]["vals"]["p05"] = 5300
+    admin.put(f"/api/tasks/{tid}/qual-results", {"blocks": [{"test_id": pc["test_id"], "subject": pc["subject"], "rows": rows}]})
+    status, out, _ = admin.post(f"/api/tasks/{tid}/qual-tests/{tid_of['RM-PC-R']}/sign", sig())
+    assert status == 200 and out["impact_created"] is None
+    # the rest are signed one by one; then the task
+    for r in out["qual"]["records"]:
+        if r["status"] != "signed" and not r["state"]["empty"]:
+            st_, o_, _ = admin.post(f"/api/tasks/{tid}/qual-tests/{r['test_id']}/sign", sig())
+            assert st_ == 200, (r["test_code"], o_)
     status, done, _ = admin.post(f"/api/tasks/{tid}/complete", sig())
     assert status == 200, done
-    assert done["verdict"] == "fail" and done["impact_created"]["number"].startswith("IA-")
-    assert done["deviation_created"]["number"].startswith("DEV-") and done["next_task"]["number"].startswith("QL-")
+    assert done["verdict"] == "fail" and done["impact_created"] is None and done["deviation_created"] is None
+    assert done["impact"]["number"].startswith("IA-") and done["deviation"]["number"].startswith("DEV-")
+    assert done["performed_date"] == str(dt.date.today()) and done["next_task"]["number"].startswith("QL-")
     assert done["signature"]["meaning"] == "qualification_completed"
     # the results are frozen
     assert admin.put(f"/api/tasks/{tid}/qual-results", {"blocks": []})[0] == 409
@@ -225,9 +274,20 @@ def test_demo_and_add_on(plant, server, platform):
     status, summ, _ = demo.get("/api/analysis/summary?kind=qualification&months=36")
     assert status == 200 and summ["completed"] >= 27
     # the demo moment: completing it opens the impact assessment and the deviation
-    status, done, _ = demo.post(f"/api/tasks/{ahu['id']}/complete", {"email": "admin@qdemo.test", "password": PW})
+    # the contractor's tests are signed; the failed particle test and engineering's own readings wait for a signature
+    open_ = {r["test_code"]: r for r in t["qual"]["records"] if r["status"] == "open"}
+    assert set(open_) == {"RM-PC-R", "RM-TEMP", "RM-RH", "AHU-ALM", "AHU-FDP"}, set(open_)
+    assert open_["RM-TEMP"]["performer"] == "internal" and open_["RM-PC-R"]["report_filename"]
+    signed_ = [r for r in t["qual"]["records"] if r["status"] == "signed"]
+    assert signed_ and all(r["performer"] == "external" and r["source"] == "demo" for r in signed_)
+    me = {"email": "admin@qdemo.test", "password": PW}
+    status, out, _ = demo.post(f"/api/tasks/{ahu['id']}/qual-tests/{open_['RM-PC-R']['test_id']}/sign", me)
+    assert status == 200 and out["impact_created"] and out["deviation_created"], out
+    for code in ("RM-TEMP", "RM-RH", "AHU-ALM", "AHU-FDP"):
+        assert demo.post(f"/api/tasks/{ahu['id']}/qual-tests/{open_[code]['test_id']}/sign", me)[0] == 200
+    status, done, _ = demo.post(f"/api/tasks/{ahu['id']}/complete", me)
     assert status == 200, done
-    assert done["verdict"] == "fail" and done["impact_created"] and done["deviation_created"]
+    assert done["verdict"] == "fail" and done["impact"] and done["deviation"]
     r103 = next(x for x in demo.get("/api/analysis/qual-trends")[1]["series"] if x["subject"]["code"] == "R-103" and x["param"]["key"] == "p05")
     assert r103["status"] == "fail" and r103["points"][-1]["fails"] == 1 and r103["used_pct"] > 100
     # the requalification report: signed, the failure, the impact assessment and the deviation, the contractor's report
@@ -341,3 +401,13 @@ def _pdf_text(pdf: bytes) -> str:
     import pypdfium2 as pdfium
     doc = pdfium.PdfDocument(pdf)
     return "\n".join(doc[i].get_textpage().get_text_range() for i in range(len(doc)))
+
+
+def _tiny_pdf() -> bytes:
+    import io
+    from reportlab.pdfgen import canvas
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, "Contractor requalification report (test)")
+    c.save()
+    return buf.getvalue()

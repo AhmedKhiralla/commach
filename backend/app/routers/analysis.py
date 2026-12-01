@@ -243,6 +243,7 @@ def qual_trends(call: Call, site_ids: list[str] | None, system_id: str | None, t
         g = grid(call, task)
         tests = {str(x["id"]): x for x in g["tests"]}
         subs = {s["key"]: s for s in g["subjects"]}
+        when = {str(r["test_id"]): r["performed_date"] for r in g["records"] if r.get("performed_date")}   # each test's own date
         for b in g["blocks"]:
             tst, sub = tests[b["test_id"]], subs[b["subject"]]
             if tst["result_type"] != "values" or not b["rows"]:
@@ -273,12 +274,14 @@ def qual_trends(call: Call, site_ids: list[str] | None, system_id: str | None, t
                     "subject": {"key": sub["key"], "code": sub["code"], "name_en": sub["name_en"], "role": sub["role"], "grade": sub.get("grade")},
                     "test": {"code": tst["code"], "name": tst["name"]},
                     "param": {"key": p["key"], "name": p["name"], "unit": p.get("unit")}, "points": []})
-                s_["points"].append({"task_id": str(task["id"]), "number": task["number"], "performed_date": task["performed_date"],
+                s_["points"].append({"task_id": str(task["id"]), "number": task["number"],
+                                     "performed_date": when.get(b["test_id"]) or task["performed_date"],
                                      "worst": worst, "mean": round(sum(vals) / len(vals), 6), "n": len(vals), "fails": fails,
                                      "low": lo, "high": hi, "used_pct": used})
     out = []
     for s_ in series.values():
         pts = s_["points"]
+        pts.sort(key=lambda p: p["performed_date"])
         last = pts[-1]
         lo, hi = last["low"], last["high"]
         origin = pts[0]["performed_date"]

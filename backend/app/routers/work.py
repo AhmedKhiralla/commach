@@ -1123,11 +1123,20 @@ def complete_task(call: Call):
     tid = str(t["id"])
     results = call.tx.q("SELECT * FROM task_results WHERE task_id = %s::uuid ORDER BY seq", tid)
     problems = []
+    cal = t["kind"] == "calibration"
+    qualif = t["kind"] == "qualification"
+    if qualif:
+        # the task's date and people come from its signed tests
+        recs = call.tx.q("SELECT r.performed_date, r.performer, r.performed_by_name, v.name AS vendor_name FROM qual_test_records r"
+                         " LEFT JOIN vendors v ON v.id = r.vendor_id WHERE r.task_id = %s AND r.status = 'signed'", tid)
+        if recs:
+            who = sorted({r["vendor_name"] if r["performer"] == "external" and r["vendor_name"] else r["performed_by_name"] or "" for r in recs} - {""})
+            call.tx.x("UPDATE tasks SET performed_date = %s, performed_by_name = %s WHERE id = %s::uuid",
+                      max(r["performed_date"] for r in recs), ", ".join(who)[:300] or None, tid)
+            t = _task(call, tid)
     if not t["performed_date"]:
         problems.append("performed_date")
     points = [r for r in results if r["item_type"] == "point"]
-    cal = t["kind"] == "calibration"
-    qualif = t["kind"] == "qualification"
     qgrid = None
     if cal and not points:
         problems.append("results")
@@ -1141,12 +1150,13 @@ def complete_task(call: Call):
         for k in ("missing", "too_few_locations", "evidence_missing"):
             if qgrid["counts"][k]:
                 problems.append(f"qual_{k}")
+        problems += [f"qual_unsigned:{r['test_code']}" for r in qgrid["records"] if r["status"] != "signed" and not r["state"]["empty"]]
     elif not cal:
         if not results:
             problems.append("checklist")
         elif work.pm_verdict(results) is None:
             problems.append("checklist_open")
-    if t["certificate_required"] and not t["certificate_file_id"]:
+    if t["certificate_required"] and not t["certificate_file_id"] and not qualif:      # qualification: a report per test
         problems.append("certificate")
     if cal and t["performer"] == "external" and not t["certificate_no"]:
         problems.append("certificate_no")
@@ -1204,9 +1214,11 @@ def complete_task(call: Call):
     impact = None
     oot_dev = None
     if (cal or qualif) and work.is_oot(v):
-        impact = open_impact(call, t, a)
-        if a["gmp_criticality"] in st.get("deviation_on_oot", []):
-            oot_dev = open_oot_deviation(call, t, a, v, impact)
+        # a failed qualification test opened them when it was signed
+        if not (qualif and call.tx.val("SELECT 1 FROM impact_assessments WHERE task_id = %s::uuid", tid)):
+            impact = open_impact(call, t, a)
+            if a["gmp_criticality"] in st.get("deviation_on_oot", []):
+                oot_dev = open_oot_deviation(call, t, a, v, impact)
     deviation_ready(call, t, a, v, impact)
     out = task_detail(call, tid)
     out["next_task"] = nxt
@@ -1215,7 +1227,7 @@ def complete_task(call: Call):
     return out
 
 
-def open_oot_deviation(call: Call, t: dict, a: dict, verdict: str, impact: dict) -> dict:
+def open_oot_deviation(call: Call, t: dict, a: dict, verdict: str, impact: dict, detail: str | None = None) -> dict:
     """An out-of-tolerance result also opens a deviation (company setting), linked to its impact assessment; QA closes it
     after the impact assessment is approved."""
     from .. import notify
@@ -1223,7 +1235,7 @@ def open_oot_deviation(call: Call, t: dict, a: dict, verdict: str, impact: dict)
     result = {"adjusted": "out of tolerance as found and adjusted", "fail": "failed (out of tolerance, not adjusted)"}[verdict]
     what = "Calibration"
     if t["kind"] == "qualification":
-        what, result = "Qualification", "failed: one or more tests are outside their acceptance criteria"
+        what, result = "Qualification", f"failed: {detail}" if detail else "failed: one or more tests are outside their acceptance criteria"
     d = call.tx.one(
         "INSERT INTO deviations (tenant_id, site_id, asset_id, task_id, number, title, description, kind, impact_id)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, 'oot', %s) RETURNING id, number",

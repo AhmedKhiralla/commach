@@ -1193,6 +1193,31 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
              " ON CONFLICT (tenant_id, key) DO UPDATE SET value = greatest(counters.value, EXCLUDED.value)", tid, f"QL-{year}", counters[year])
         return f"QL-{year}-{counters[year]:04d}"
 
+    inhouse = {"RM-TEMP", "RM-RH", "AHU-ALM", "AHU-FDP"}     # engineering reads these itself; the rest is the contractor's visit
+
+    def records(task: dict, g: dict, visit: dt.date, own: dt.date, report_no: str | None, report_id: str | None,
+                leave_open: set[str] | None = None) -> None:
+        """Per-test records: contractor tests on the visit day with its report, in-house tests on their own day.
+        A completed demo task's tests are signed (demo: no signature); an open task leaves `leave_open` to sign."""
+        for t_ in g["tests"]:
+            bl = [b for b in g["blocks"] if b["test_id"] == str(t_["id"])]
+            if not bl:
+                continue
+            st_ = qr.test_state(bl)
+            if st_["empty"]:
+                continue
+            ext = t_["code"] not in inhouse
+            signed = leave_open is None or (t_["code"] not in leave_open and ext and st_["complete"])
+            tx.x("INSERT INTO qual_test_records (tenant_id, task_id, test_id, performed_date, performer, vendor_id, performed_by_name,"
+                 " report_no, report_file_id, status, verdict, signed_at, signed_by_name, source)"
+                 " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'demo')",
+                 tid, task["id"], t_["id"], visit if ext else own, "external" if ext else "internal", vid if ext else None,
+                 "CleanAir Validation Services (demo)" if ext else "Engineering supervisor (demo)",
+                 report_no if ext else None, report_id if ext else None, "signed" if signed else "open",
+                 st_["verdict"] if signed else None,
+                 dt.datetime.combine(visit if ext else own, dt.time(15, 0)) if signed else None,
+                 ("Engineering supervisor (demo)") if signed else None)
+
     def fill(task: dict, seed: str, fail: bool = False, system: str = "", age: int | None = None) -> None:
         g = qr.grid(call, task)
         tests = {str(x["id"]): x for x in g["tests"]}
@@ -1241,6 +1266,7 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
                 dt.datetime.combine(when - dt.timedelta(days=3), dt.time(9, 0)), when, f"CAS-RQ-{when.year}-{100 + n_sched:03d}",
                 dt.datetime.combine(when, dt.time(16, 0)), dt.datetime.combine(when + dt.timedelta(days=2), dt.time(11, 0)))
             fill(done, f"{code}{when}", system=code, age=age)
+            records(done, qr.grid(call, done), when - dt.timedelta(days=4), when, f"CAS-RQ-{when.year}-{100 + n_sched:03d}", None)
             n_tasks += 1
         t = create_task(call, s, due)
         _p, yr, nn = t["number"].split("-")
@@ -1265,7 +1291,10 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
             tx.x("UPDATE tasks SET status = 'in_progress', accepted_at = now() - interval '6 days', accepted_by_name = 'Engineering supervisor (demo)',"
                  " performed_date = %s, performed_by_name = 'CleanAir Validation Services (demo)', certificate_no = %s WHERE id = %s",
                  today - dt.timedelta(days=2), f"CAS-RQ-{today.year}-{200 + n_sched:03d}", t["id"])
-            fill(tx.one("SELECT * FROM tasks WHERE id = %s", t["id"]), f"{code}{today}", fail=True)
+            ot = tx.one("SELECT * FROM tasks WHERE id = %s", t["id"])
+            fill(ot, f"{code}{today}", fail=True)
+            records(ot, qr.grid(call, ot), today - dt.timedelta(days=2), today, f"CAS-RQ-{today.year}-{200 + n_sched:03d}", rep_id,
+                    leave_open={"RM-PC-R"})
     for year, n in counters.items():
         tx.x("INSERT INTO counters (tenant_id, key, value) VALUES (%s, %s, %s)"
              " ON CONFLICT (tenant_id, key) DO UPDATE SET value = greatest(counters.value, EXCLUDED.value)", tid, f"QL-{year}", n)

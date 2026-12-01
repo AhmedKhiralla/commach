@@ -169,6 +169,12 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
     (EN 285 + condensate), temperature mapping — added as drafts to adapt and approve.
   - Requalification is planned like calibration and PM (annual plan, release, acceptance, escalation, rescheduling);
     a system serving grade A/B rooms must be requalified at least every 6 months, C/D every 12 (Annex 1 §4.31).
+  - **Each test has its own record and signature**: date, in-house or contractor (with the engineer), report number
+    and file, remarks; one contractor visit is entered once with "Apply to selected". The person who recorded a test
+    signs it, which freezes its record and results (reopening needs a reason). A failed test opens the impact
+    assessment and, by the company rule, the deviation when it is signed. The task is completed once every test that
+    was done is signed; its date is the last test date. The AI report reader asks which tests the report covers and
+    attaches the report to them.
   - The task holds a results grid per subject × test × location, checked as values are typed; completion is signed,
     the record frozen; a failure opens an impact assessment and, by the company rule, a deviation.
   - **Requalification report** (PDF, from the task page): system and protocol, scope with grades and the Annex 1
