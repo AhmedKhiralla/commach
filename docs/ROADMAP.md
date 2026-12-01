@@ -114,7 +114,7 @@ Utilities and cleanroom requalification (asked for by the pilot customer), in th
    evaluation, completion, impact assessment and deviation — released.
 2. AI reading of contractor reports into the grid, demo data, the drag-and-drop system map and the requalification
    report PDF — released.
-3. Trends in Results analysis — released. Next: risk assessments for rooms and systems, AI review of smoke-study videos.
+3. Trends in Results analysis and system risk assessments (FMEA) — released. Next: AI review of smoke-study videos.
 
 Possible next steps: breakdown work orders (EN003 breakdown note), building checklists (EN004), single sign-on across
 Comp11 Labs products, and spare-parts stock.

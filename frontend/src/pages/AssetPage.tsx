@@ -98,6 +98,7 @@ export function AssetPage({ assetId }: { assetId: string }) {
     ...(a.calibration_required ? [{ key: "risk" as Tab, label: t("ra.assetTab") }] : []),
     ...(a.pm_required ? [{ key: "maintenance" as Tab, label: t("asset.tab.maintenance") }] : []),
     ...(a.qualification_required || a.qual_role === "system" || a.qual_role === "equipment" ? [{ key: "qualification" as Tab, label: t("asset.tab.qualification") }] : []),
+    ...(!a.calibration_required && a.qualification_required ? [{ key: "risk" as Tab, label: t("ra.assetTab") }] : []),
     { key: "components", label: t("asset.tab.components"), n: a.children.length },
     { key: "files", label: t("asset.tab.files"), n: a.files.length },
     { key: "history", label: t("asset.tab.history"), n: a.history.length },

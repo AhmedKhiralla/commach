@@ -181,6 +181,14 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
     interval check, a pass/fail matrix of subjects × tests, every result against its limit with failures highlighted,
     the impact assessment and deviation it opened, evidence files with SHA-256, and the e-signatures; an unfinished
     task prints as a draft that is not valid for GMP use. Each print is logged in the audit trail.
+  - **System risk assessments** (Qualification → Risk assessments): an FMEA per system — AHU and the rooms it serves,
+    LAF unit, compressed air, nitrogen, pure steam, storage area. A starter library per system type gives the failure
+    modes, each scored severity × occurrence × detectability and linked to the protocol tests that find it; occurrence
+    hints come from the system's own requalification failures and trends. ComMach proposes the criticality and
+    interval from the grades served (Annex 1 §4.31) and the highest risk, blocks approval while a significant failure
+    mode is found by no test and has no other control, and lists protocol tests no failure mode needs. Same numbering,
+    versions, QA e-signature and PDF as instrument assessments; flagged for review on a failed requalification, an
+    adverse trend, a differing schedule interval or the review date.
   - **Requalification trends** (Results analysis → Requalification, and each system's Qualification tab): per room,
     filter or point of use, test and parameter, the worst location of every completed requalification against its
     limit, the share of the limit used, and a trend line with the date it would reach the limit. Flagged: failed, near

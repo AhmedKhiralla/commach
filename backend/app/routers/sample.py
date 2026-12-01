@@ -1304,6 +1304,36 @@ def load_qualification(call: Call, sid: str, today: dt.date) -> dict:
         tx.x("INSERT INTO plans (tenant_id, site_id, kind, year, status, task_count, content_hash, reviewed_at, reviewed_by_name, approved_at,"
              " approved_by_name, source) VALUES (%s, %s, 'qualification', %s, 'approved', %s, %s, now(), 'Engineering manager (demo)', now(),"
              " 'QA approver (demo)', 'demo') ON CONFLICT DO NOTHING", tid, sid, year, cnt["count"], cnt["hash"])
+    # system risk assessments (FMEA), approved last year: AHU-01 (now showing an adverse particle trend) and the LAF unit
+    from .. import risk_system
+    from .risk import _asset, _top, system_context
+    for code, products, controls in (
+            ("AHU-01", "Oral solid dosage forms: dispensing, granulation and compression with open product handling (R-101 to R-107).",
+             "BMS pressure, temperature and humidity alarms; room pressure gauges read each shift; QC environmental monitoring."),
+            ("LAF-01", "Open weighing of active ingredients and excipients in the dispensing booth (R-101).",
+             "Airflow alarm on the unit; daily pre-use check; QC environmental monitoring during use.")):
+        if code not in assets:
+            continue
+        a = _asset(call, assets[code]["id"])
+        cx = system_context(call, a)
+        modes = risk_system.starter(cx["system_type"], {t["code"] for t in cx["protocol_tests"]}, cx["grades"])
+        p = risk_system.propose(modes, cx["grades"], cx["role"], cx["system_type"])
+        if not p:
+            continue
+        top = _top(modes)
+        served = ", ".join(r["code"] for r in cx["rooms"])
+        tx.x("INSERT INTO risk_assessments (tenant_id, site_id, asset_id, number, kind, measures, use_area, products, controls, failure_modes,"
+             " severity, occurrence, detectability, criticality, interval_value, interval_unit, status, approved_at, approved_by_name,"
+             " review_due, created_by_name, source) VALUES (%s, %s, %s, %s, 'system', %s, 'environment', %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s,"
+             " 'approved', %s, 'QA approver (demo)', %s, 'Engineering manager (demo)', 'demo')",
+             tid, sid, a["id"], tx.val("SELECT cm_next_number(%s, 'RA', 4)", tid),
+             f"{a['class_name_en']} {code}." + (f" Serves {served}." if served else "") + (f" {cx['filters']} HEPA filter(s)." if cx["filters"] else ""),
+             products, controls, _json.dumps(modes), top["severity"], top["occurrence"], top["detectability"], p["criticality"],
+             p["interval_value"], p["interval_unit"], dt.datetime.combine(today - dt.timedelta(days=300), dt.time(11, 0)),
+             today - dt.timedelta(days=300) + dt.timedelta(days=round(36 * 30.4375)))
+        if a["gmp_criticality"] != p["criticality"]:      # approval applies the assessed criticality to the register
+            tx.reason(f"Demo system risk assessment of {code}")
+            tx.x("UPDATE assets SET gmp_criticality = %s WHERE id = %s", p["criticality"], a["id"])
     return {"qual_protocols": len(protos), "qual_rooms": len(ROOM_DATA), "qual_assets": n_assets, "qual_schedules": n_sched, "qual_tasks": n_tasks}
 
 

@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
-from .. import esign, risk
+from .. import esign, risk, risk_system
 from ..api import ApiError, Call, endpoint, not_found
 from ..common import clean, patch_sql
 from ..perms import is_admin, require_site, site_roles, visible_site_ids
@@ -20,7 +20,8 @@ UseArea = Literal["product_contact", "process_control", "qc_release", "environme
 Crit = Literal["critical", "major", "minor", "non_gmp"]
 FIELDS = ("measures", "use_area", "products", "failure_effect", "controls", "severity", "occurrence", "detectability",
           "severity_reason", "occurrence_reason", "detectability_reason", "criticality", "interval_value", "interval_unit",
-          "parameters", "rationale", "review_months")
+          "parameters", "rationale", "review_months", "failure_modes")
+QUAL_ROLES = ("system", "equipment")
 CLOSED = ("retired", "disposed", "transferred")
 
 
@@ -35,12 +36,12 @@ def _schedule(call: Call, asset_id) -> dict | None:
                        " WHERE s.asset_id = %s AND s.kind = 'calibration' AND s.active ORDER BY s.created_at LIMIT 1", asset_id)
 
 
-def _oot_since(call: Call, asset_id, since) -> list[str]:
+def _oot_since(call: Call, asset_id, since, kind: str = "calibration") -> list[str]:
     if not since:
         return []
     return [r["number"] for r in call.tx.q(
-        "SELECT number FROM tasks WHERE asset_id = %s AND kind = 'calibration' AND status = 'completed'"
-        " AND verdict IN ('adjusted', 'fail') AND performed_date >= %s::date ORDER BY performed_date", asset_id, since)]
+        "SELECT number FROM tasks WHERE asset_id = %s AND kind = %s AND status = 'completed'"
+        " AND verdict IN ('adjusted', 'fail') AND performed_date >= %s::date ORDER BY performed_date", asset_id, kind, since)]
 
 
 def _may_author(call: Call, site_id) -> bool:
@@ -48,20 +49,31 @@ def _may_author(call: Call, site_id) -> bool:
 
 
 # ------------------------------------------------------------------ plant list
+def _is_system(a: dict) -> bool:
+    """A qualification system or unit (AHU, LAF, compressed air, storage area) rather than a measuring instrument."""
+    return bool(a.get("qualification_required")) and (a.get("qual_role") in QUAL_ROLES or a.get("class_code") == "AHU"
+                                                        or a.get("category") == "utility") and not a.get("calibration_required")
+
+
 LIST_SQL = """
 SELECT a.id AS asset_id, a.code, a.name_en, a.name_ar, a.site_id, a.gmp_criticality, a.status AS asset_status,
        c.code AS class_code, c.name_en AS class_name_en, c.name_ar AS class_name_ar, st.code AS site_code,
        ra.id, ra.number, ra.version, ra.criticality, ra.severity, ra.occurrence, ra.detectability, ra.interval_value,
        ra.interval_unit, ra.review_due, ra.approved_at, ra.approved_by_name, ra.use_area,
        d.id AS draft_id, d.version AS draft_version, d.number AS draft_number,
-       sc.interval_value AS sch_value, sc.interval_unit AS sch_unit
+       sc.interval_value AS sch_value, sc.interval_unit AS sch_unit, ra.kind
   FROM assets a JOIN asset_classes c ON c.id = a.class_id JOIN sites st ON st.id = a.site_id
   LEFT JOIN risk_assessments ra ON ra.asset_id = a.id AND ra.status = 'approved'
   LEFT JOIN risk_assessments d ON d.asset_id = a.id AND d.status = 'draft'
-  LEFT JOIN LATERAL (SELECT interval_value, interval_unit FROM schedules s WHERE s.asset_id = a.id AND s.kind = 'calibration'
+  LEFT JOIN LATERAL (SELECT interval_value, interval_unit FROM schedules s WHERE s.asset_id = a.id AND s.kind = %s
                      AND s.active ORDER BY s.created_at LIMIT 1) sc ON true
- WHERE (a.calibration_required OR ra.id IS NOT NULL OR d.id IS NOT NULL) AND a.status NOT IN ('retired', 'disposed', 'transferred')
+ WHERE a.status NOT IN ('retired', 'disposed', 'transferred')
 """
+LIST_WHERE = {
+    "instrument": " AND (a.calibration_required OR coalesce(ra.kind, d.kind) = 'instrument')",
+    "system": " AND ((a.qualification_required AND NOT a.calibration_required AND (c.qual_role IN ('system', 'equipment')"
+              " OR c.code = 'AHU' OR c.category = 'utility')) OR coalesce(ra.kind, d.kind) = 'system')",
+}
 
 
 @endpoint(auth="tenant_user")
@@ -78,7 +90,9 @@ def list_risk(call: Call):
     if q:
         where.append("(a.code ILIKE %s OR a.name_en ILIKE %s OR coalesce(a.name_ar, '') ILIKE %s)")
         params += [f"%{q}%"] * 3
-    rows = call.tx.q(LIST_SQL + "".join(f" AND {w}" for w in where) + " ORDER BY a.code", *params)
+    kind = "system" if call.query.get("kind") == "system" else "instrument"
+    tkind = "qualification" if kind == "system" else "calibration"
+    rows = call.tx.q(LIST_SQL + LIST_WHERE[kind] + "".join(f" AND {w}" for w in where) + " ORDER BY a.code", tkind, *params)
     t0 = _today(call)
     oot = {}
     approved = [r for r in rows if r["id"]]
@@ -86,7 +100,7 @@ def list_risk(call: Call):
         for r in call.tx.q(
                 "SELECT t.asset_id, array_agg(t.number ORDER BY t.performed_date) AS numbers FROM tasks t"
                 " JOIN risk_assessments ra ON ra.asset_id = t.asset_id AND ra.status = 'approved'"
-                " WHERE t.kind = 'calibration' AND t.status = 'completed' AND t.verdict IN ('adjusted', 'fail')"
+                f" WHERE t.kind = '{tkind}' AND t.status = 'completed' AND t.verdict IN ('adjusted', 'fail')"
                 " AND t.performed_date >= ra.approved_at::date AND t.asset_id = ANY(%s::uuid[]) GROUP BY t.asset_id",
                 [str(r["asset_id"]) for r in approved]):
             oot[str(r["asset_id"])] = r["numbers"]
@@ -111,13 +125,13 @@ def list_risk(call: Call):
     if call.query.get("sort") != "code":
         items.sort(key=lambda r: (order[r["state"]], -risk.CRIT_RANK.get(r["criticality"] or r["gmp_criticality"], 0), r["code"]))
     can_author = is_admin(call) or any(site_roles(call, str(s)) & AUTHORS for s in {r["site_id"] for r in rows})
-    return {"items": items, "counts": counts, "can_author": can_author}
+    return {"items": items, "counts": counts, "can_author": can_author, "kind": kind}
 
 
 # ------------------------------------------------------------------ one assessment
 def _asset(call: Call, asset_id) -> dict:
     a = call.tx.one(
-        "SELECT a.*, c.code AS class_code, c.name_en AS class_name_en, l.code AS location_code, l.name_en AS location_name_en,"
+        "SELECT a.*, c.code AS class_code, c.name_en AS class_name_en, c.qual_role, c.category, l.code AS location_code, l.name_en AS location_name_en,"
         " ln.code AS line_code, ln.name_en AS line_name_en, p.code AS parent_code, p.name_en AS parent_name_en, st.code AS site_code,"
         " st.name AS site_name FROM assets a JOIN asset_classes c ON c.id = a.class_id JOIN sites st ON st.id = a.site_id"
         " LEFT JOIN locations l ON l.id = a.location_id LEFT JOIN lines ln ON ln.id = a.line_id LEFT JOIN assets p ON p.id = a.parent_id"
@@ -148,19 +162,72 @@ def context(call: Call, a: dict) -> dict:
             "deviations": devs, "occurrence_hint": risk.occurrence_hint([h["verdict"] for h in hist])}
 
 
+def _qual_schedule(call: Call, asset_id) -> dict | None:
+    return call.tx.one("SELECT s.id, s.interval_value, s.interval_unit, s.template_id, t.code AS template_code, t.version AS"
+                       " template_version, t.title AS template_title, t.system_type FROM schedules s LEFT JOIN templates t"
+                       " ON t.id = s.template_id WHERE s.asset_id = %s AND s.kind = 'qualification' AND s.active"
+                       " ORDER BY s.created_at LIMIT 1", asset_id)
+
+
+def system_context(call: Call, a: dict) -> dict:
+    """What ComMach knows about the system: protocol and its tests, what it serves, requalification history and trends."""
+    from .analysis import qual_trends
+    from .qualification import protocol_tests, subjects
+    sch = _qual_schedule(call, a["id"])
+    from .. import qual
+    subs = subjects(call, str(a["id"]))
+    # the protocol's tests that apply to something this system has (a room grade, a unidirectional room, a filter...)
+    tests = [{k: x[k] for k in ("code", "name", "level")} for x in protocol_tests(call, str(sch["template_id"]))
+             if any(qual.applies(x, sj) for sj in subs)] if sch and sch["template_id"] else []
+    rooms = [{"code": x["code"], "name_en": x["name_en"], "grade": x["grade"]} for x in subs if x["role"] == "room"]
+    grades = [x["grade"] for x in subs if x["role"] == "room"] + (["A"] if a.get("qual_role") == "equipment" and any(
+        x["role"] == "filter" for x in subs) else [])
+    hist = call.tx.q(
+        "SELECT t.id, t.number, t.performed_date, t.verdict, coalesce((SELECT array_agg(DISTINCT qt.code ORDER BY qt.code)"
+        " FROM qual_test_records r JOIN qual_tests qt ON qt.id = r.test_id WHERE r.task_id = t.id AND r.verdict = 'fail'), '{}') AS failed_tests"
+        " FROM tasks t WHERE t.asset_id = %s AND t.kind = 'qualification' AND t.status = 'completed' ORDER BY t.performed_date DESC LIMIT 6",
+        a["id"])
+    tr = qual_trends(call, None, str(a["id"]), _today(call))
+    trends = [{"status": x["status"], "subject": x["subject"]["code"], "test": x["test"]["code"], "param": x["param"]["name"],
+               "used_pct": x["used_pct"], "projected_crossing": x["projected_crossing"]} for x in tr["series"] if x["status"] != "ok"]
+    return {"schedule": sch, "protocol_tests": tests, "rooms": rooms, "grades": sorted(set(g for g in grades if g and g != "none")),
+            "filters": sum(1 for x in subs if x["role"] == "filter"), "points": sum(1 for x in subs if x["role"] == "point"),
+            "history": hist, "trends": trends, "hints": risk_system.hints(hist, trends),
+            "system_type": sch["system_type"] if sch else None, "role": a.get("qual_role") or "system"}
+
+
+def _top(modes: list[dict]) -> dict:
+    scored = [m for m in modes if risk_system.rpn(m)]
+    return max(scored, key=risk_system.rpn) if scored else {}
+
+
 def detail(call: Call, rid: str) -> dict:
     ra = call.tx.one("SELECT * FROM risk_assessments WHERE id = %s::uuid", rid)
     if not ra:
         raise not_found("Risk assessment")
     a = _asset(call, ra["asset_id"])
     ra["asset"] = {k: a[k] for k in ASSET_KEYS}
-    ra["context"] = context(call, a)
+    system = ra["kind"] == "system"
+    if system:
+        cx = system_context(call, a)
+        ra["context"] = cx
+        for m in ra["failure_modes"]:
+            m["rpn"] = risk_system.rpn(m)
+        ra["proposal"] = risk_system.propose(ra["failure_modes"], cx["grades"], cx["role"], cx["system_type"])
+        ra["coverage"] = risk_system.coverage(ra["failure_modes"], cx["protocol_tests"])
+        ra["scale"] = risk_system.SCALE
+    else:
+        ra["context"] = context(call, a)
+        ra["proposal"] = risk.propose(ra["use_area"], ra["severity"], ra["occurrence"], ra["detectability"])
     ra["rpn"] = risk.rpn(ra["severity"], ra["occurrence"], ra["detectability"])
-    ra["proposal"] = risk.propose(ra["use_area"], ra["severity"], ra["occurrence"], ra["detectability"])
     ra["differs"] = risk.differs_from_proposal(ra, ra["proposal"])
-    ra["oot_since"] = _oot_since(call, a["id"], ra["approved_at"]) if ra["status"] == "approved" else []
+    ra["oot_since"] = _oot_since(call, a["id"], ra["approved_at"], "qualification" if system else "calibration") \
+        if ra["status"] == "approved" else []
     ra["flags"] = risk.flags(ra, a["gmp_criticality"], ra["context"]["schedule"], ra["oot_since"], _today(call)) \
         if ra["status"] == "approved" else []
+    if system and ra["status"] == "approved" and ra["context"]["trends"] and any(
+            t["status"] in ("near", "trend") for t in ra["context"]["trends"]):
+        ra["flags"].append("adverse_trend")
     ra["versions"] = call.tx.q("SELECT id, version, status, approved_at, approved_by_name, change_reason FROM risk_assessments"
                                " WHERE asset_id = %s ORDER BY version DESC", a["id"])
     ra["signature"] = call.tx.one("SELECT meaning, statement, reason, user_name, user_email, signed_at, record_hash FROM signatures"
@@ -173,7 +240,8 @@ def detail(call: Call, rid: str) -> dict:
     ra["can_approve"] = draft and "qa_approver" in roles
     ra["can_new_version"] = ra["status"] == "approved" and _may_author(call, a["site_id"]) and \
         not call.tx.val("SELECT 1 FROM risk_assessments WHERE asset_id = %s AND status = 'draft'", a["id"])
-    ra["scale"] = risk.SCALE
+    if not system:
+        ra["scale"] = risk.SCALE
     return ra
 
 
@@ -193,9 +261,10 @@ def asset_risk(call: Call):
     for r in (cur, draft):
         if r:
             r["rpn"] = risk.rpn(r["severity"], r["occurrence"], r["detectability"])
-    oot = _oot_since(call, a["id"], cur["approved_at"]) if cur else []
-    return {"current": cur, "draft": draft, "versions": rows,
-            "flags": risk.flags(cur, a["gmp_criticality"], _schedule(call, a["id"]), oot, _today(call)),
+    system = _is_system(a) if not rows else call.tx.val("SELECT kind FROM risk_assessments WHERE id = %s", rows[0]["id"]) == "system"
+    oot = _oot_since(call, a["id"], cur["approved_at"], "qualification" if system else "calibration") if cur else []
+    return {"current": cur, "draft": draft, "versions": rows, "kind": "system" if system else "instrument",
+            "flags": risk.flags(cur, a["gmp_criticality"], _qual_schedule(call, a["id"]) if system else _schedule(call, a["id"]), oot, _today(call)),
             "can_create": _may_author(call, a["site_id"]) and not draft}
 
 
@@ -221,9 +290,29 @@ def create_risk(call: Call):
             raise ApiError(422, "reason_required", "Say why the assessment is being revised.", fields={"change_reason": "required"})
         cols = ", ".join(FIELDS)
         rid = call.tx.val(
-            f"INSERT INTO risk_assessments (tenant_id, site_id, asset_id, number, version, {cols}, change_reason, based_on,"
-            f" created_by_name) SELECT tenant_id, site_id, asset_id, number, version + 1, {cols}, %s, id, %s"
+            f"INSERT INTO risk_assessments (tenant_id, site_id, asset_id, number, version, kind, {cols}, change_reason, based_on,"
+            f" created_by_name) SELECT tenant_id, site_id, asset_id, number, version + 1, kind, {cols}, %s, id, %s"
             " FROM risk_assessments WHERE id = %s RETURNING id", clean(b.change_reason), u["full_name"], cur["id"])
+        return detail(call, str(rid))
+    if _is_system(a):
+        cx = system_context(call, a)
+        modes = risk_system.starter(cx["system_type"], {t["code"] for t in cx["protocol_tests"]}, cx["grades"])
+        for m in modes:              # the system's own results set the floor for occurrence
+            floor = max([cx["hints"].get(c, {}).get("min", 0) for c in m["tests"]] or [0])
+            m["occurrence"] = max(m["occurrence"], floor)
+        top = _top(modes)
+        sch = cx["schedule"]
+        served = ", ".join(f"{r['code']} ({r['grade']})" if r["grade"] and r["grade"] != "none" else r["code"] for r in cx["rooms"])
+        measures = (f"{a['class_name_en']} {a['code']}." + (f" Serves {served}." if served else "")
+                    + (f" {cx['filters']} terminal filter(s)." if cx["filters"] else "") + (f" {cx['points']} point(s) of use." if cx["points"] else ""))
+        number = call.tx.val("SELECT cm_next_number(%s, 'RA', 4)", call.tenant_id)
+        rid = call.tx.val(
+            "INSERT INTO risk_assessments (tenant_id, site_id, asset_id, number, kind, measures, use_area, failure_modes, severity,"
+            " occurrence, detectability, criticality, interval_value, interval_unit, created_by_name)"
+            " VALUES (%s, %s, %s, %s, 'system', %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            call.tenant_id, a["site_id"], a["id"], number, measures, "environment" if cx["system_type"] in ("hvac", "laf", "mapping") else "utility",
+            json.dumps(modes), top.get("severity"), top.get("occurrence"), top.get("detectability"), a["gmp_criticality"],
+            sch["interval_value"] if sch else None, sch["interval_unit"] if sch else None, u["full_name"])
         return detail(call, str(rid))
     sch = _schedule(call, a["id"])
     items = call.tx.q("SELECT * FROM template_items WHERE template_id = %s ORDER BY seq", sch["template_id"]) \
@@ -252,6 +341,19 @@ class Param(BaseModel):
     rationale: str | None = Field(default=None, max_length=1000)
 
 
+class FailureMode(BaseModel):
+    key: str | None = Field(default=None, max_length=40)
+    mode: str = Field(min_length=1, max_length=300)
+    effect: str | None = Field(default=None, max_length=1000)
+    cause: str | None = Field(default=None, max_length=1000)
+    controls: str | None = Field(default=None, max_length=1000)
+    tests: list[str] = Field(default_factory=list, max_length=20)
+    severity: int | None = Field(default=None, ge=1, le=5)
+    occurrence: int | None = Field(default=None, ge=1, le=5)
+    detectability: int | None = Field(default=None, ge=1, le=5)
+    action: str | None = Field(default=None, max_length=1000)
+
+
 class RiskPatch(BaseModel):
     measures: str | None = Field(default=None, max_length=4000)
     use_area: UseArea | None = None
@@ -270,6 +372,7 @@ class RiskPatch(BaseModel):
     parameters: list[Param] | None = Field(default=None, max_length=30)
     rationale: str | None = Field(default=None, max_length=8000)
     review_months: int | None = Field(default=None, ge=6, le=120)
+    failure_modes: list[FailureMode] | None = Field(default=None, max_length=40)
     ai_suggestion_id: str | None = None
 
 
@@ -292,6 +395,16 @@ def update_risk(call: Call):
             vals[k] = clean(v) if isinstance(v, str) else v
     if "parameters" in vals:
         call.tx.x("UPDATE risk_assessments SET parameters = %s::jsonb WHERE id = %s", vals.pop("parameters"), ra["id"])
+    if "failure_modes" in data:
+        if ra["kind"] != "system":
+            raise ApiError(422, "invalid", "Failure modes belong to system risk assessments.")
+        modes = [{k: (clean(v) if isinstance(v, str) else v) for k, v in m.items()} for m in (data["failure_modes"] or [])]
+        for m in modes:
+            m["tests"] = [c.strip() for c in m.get("tests") or [] if c and c.strip()]
+        vals.pop("failure_modes", None)
+        top = _top(modes)        # the row's own scores are the highest-RPN failure mode's
+        call.tx.x("UPDATE risk_assessments SET failure_modes = %s::jsonb, severity = %s, occurrence = %s, detectability = %s WHERE id = %s",
+                  json.dumps(modes), top.get("severity"), top.get("occurrence"), top.get("detectability"), ra["id"])
     patch_sql(call, "risk_assessments", str(ra["id"]), vals)
     if sid:
         from ..ai_tasks import accept_suggestion
@@ -313,6 +426,20 @@ def discard_risk(call: Call):
 
 def problems(ra: dict) -> list[str]:
     """What must be filled before QA can approve."""
+    if ra.get("kind") == "system":
+        out = [k for k in ("measures", "criticality") if not ra.get(k)]
+        if not ra.get("interval_value"):
+            out.append("interval")
+        modes = ra.get("failure_modes") or []
+        if not modes:
+            out.append("failure_modes")
+        if any(not risk_system.rpn(m) for m in modes):
+            out.append("mode_scores")
+        if ra.get("coverage", {}).get("uncovered"):
+            out.append("uncovered")
+        if ra.get("differs") and not ra.get("rationale"):
+            out.append("rationale")
+        return out
     out = [k for k in ("measures", "use_area", "failure_effect", "severity", "occurrence", "detectability", "criticality")
            if not ra.get(k)]
     if ra.get("use_area") != "non_gmp":
@@ -335,7 +462,7 @@ class ApproveIn(BaseModel):
 
 
 def signed_content(ra: dict) -> dict:
-    return {"number": ra["number"], "version": ra["version"], "asset": ra["asset"]["code"],
+    return {"number": ra["number"], "version": ra["version"], "asset": ra["asset"]["code"], "kind": ra["kind"],
             **{k: ra[k] for k in FIELDS}, "rpn": ra["rpn"], "proposal": ra["proposal"]}
 
 
@@ -365,10 +492,10 @@ def approve_risk(call: Call):
 
 @endpoint(auth="tenant_user")
 def risk_pdf(call: Call):
-    from .risk_pdf import render
+    from .risk_pdf import render, render_system
     ra = detail(call, call.path["risk_id"])
     company = call.tx.val("SELECT name FROM tenants WHERE id = %s", call.tenant_id)
-    data = render(ra, company, _today(call))
+    data = (render_system if ra["kind"] == "system" else render)(ra, company, _today(call))
     call.tx.event("EXPORT", "risk_assessments", str(ra["id"]), f"{ra['number']} v{ra['version']}", {"format": "pdf"})
     name = f"{ra['number']}_v{ra['version']}_{ra['asset']['code']}.pdf"
     return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"'})

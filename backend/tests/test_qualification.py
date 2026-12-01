@@ -411,3 +411,61 @@ def _tiny_pdf() -> bytes:
     c.drawString(72, 720, "Contractor requalification report (test)")
     c.save()
     return buf.getvalue()
+
+
+def test_system_risk(server, platform):
+    """A system risk assessment (FMEA): failure modes from the library linked to the protocol's tests, occurrence raised by
+    the system's own trends, the proposal from the grades served, coverage blocking approval, QA approval, PDF."""
+    status, body, _ = platform.post("/api/platform/tenants", {"code": "QRISK", "name": "Risk Demo",
+                                                              "admin": {"email": "admin@qrisk.test", "full_name": "Risk Admin"}})
+    c = sign_in_first_time(server, "admin@qrisk.test", body["temporary_password"], PW)
+    assert c.post("/api/sample-data", {"give_me_roles": True})[0] == 200
+    me = {"email": "admin@qrisk.test", "password": PW}
+    _, lst, _ = c.get("/api/risk?kind=system")
+    assert lst["kind"] == "system" and {"AHU-01", "LAF-01", "CA-01"} <= {r["code"] for r in lst["items"]}
+    assert not any(r["code"] == "THG-110" for r in lst["items"])               # instruments stay in the other list
+    demo_ra = next(r for r in lst["items"] if r["code"] == "AHU-01")
+    assert demo_ra["id"] and demo_ra["kind"] == "system" and "adverse_trend" not in (demo_ra["flags"] or [])
+    status, d1, _ = c.get(f"/api/risk/{demo_ra['id']}")
+    assert d1["status"] == "approved" and "adverse_trend" in d1["flags"] and len(d1["failure_modes"]) >= 8
+    ahu = next(r for r in lst["items"] if r["code"] == "AHU-02")
+    status, ar, _ = c.get(f"/api/assets/{ahu['asset_id']}/risk")
+    assert status == 200 and ar["kind"] == "system" and ar["can_create"]
+    status, ra, _ = c.post(f"/api/assets/{ahu['asset_id']}/risk", {})
+    assert status == 200 and ra["kind"] == "system", ra
+    modes = {m["key"]: m for m in ra["failure_modes"]}
+    assert {"dp", "leak", "part", "th"} <= set(modes) and "vel" not in modes            # no unidirectional room: no RM-VEL test
+    assert modes["dp"]["tests"] == ["RM-DP"] and modes["leak"]["tests"] == ["FLT-LEAK"]
+    assert modes["dp"]["occurrence"] >= 3                        # R-105 is losing pressure in the trends
+    assert ra["context"]["hints"]["RM-DP"]["min"] == 3 and "D" in ra["context"]["grades"]
+    p = ra["proposal"]
+    assert p["criticality"] == "major" and (p["interval_value"], p["interval_unit"]) == (12, "month"), p
+    assert ra["coverage"]["uncovered"] == [] and ra["coverage"]["unjustified"] == []
+    assert ra["rpn"] == max(m["rpn"] for m in ra["failure_modes"])
+    # a significant failure mode that no test finds blocks approval until another control is stated
+    fm = [dict(m) for m in ra["failure_modes"]]
+    for m in fm:
+        m.pop("rpn", None)
+    fm.append({"mode": "Cross-contamination through the return air", "effect": "Product residues carried between rooms",
+               "tests": [], "severity": 4, "occurrence": 2, "detectability": 4})
+    status, ra, _ = c.patch(f"/api/risk/{ra['id']}", {"failure_modes": fm, "products": "Film coating and packaging (R-105 to R-112)",
+                                                      "controls": "BMS pressure and temperature alarms; QC environmental monitoring",
+                                                      "criticality": "major", "interval_value": 12, "interval_unit": "month"})
+    assert status == 200 and ra["coverage"]["uncovered"] == [len(fm) - 1], ra["coverage"]
+    status, err, _ = c.post(f"/api/risk/{ra['id']}/approve", me)
+    assert status == 422 and "uncovered" in err["error"]["problems"]
+    fm[-1]["action"] = "100 % fresh air to the granulation suite; return air not recirculated (design)."
+    status, ra, _ = c.patch(f"/api/risk/{ra['id']}", {"failure_modes": fm})
+    assert ra["coverage"]["uncovered"] == []
+    status, ra, _ = c.post(f"/api/risk/{ra['id']}/approve", me)
+    assert status == 200 and ra["status"] == "approved" and ra["signature"]["meaning"] == "risk_approved", ra
+    assert "adverse_trend" in ra["flags"]                        # R-105 pressure trend
+    status, pdf, h = c.get(f"/api/risk/{ra['id']}/pdf", raw=True)
+    text = _pdf_text(pdf)
+    assert status == 200 and "System risk assessment" in text and "FLT-LEAK" in text and "Cross-contamination" in text
+    _, lst, _ = c.get("/api/risk?kind=system")
+    assert next(r for r in lst["items"] if r["code"] == "AHU-02")["id"] == ra["id"]
+    _, inst, _ = c.get("/api/risk")
+    assert not any(r["code"] in ("AHU-01", "AHU-02") for r in inst["items"])
+    # the AI draft is for instruments
+    assert c.post(f"/api/risk/{ra['id']}/ai-draft", {})[0] in (403, 422)

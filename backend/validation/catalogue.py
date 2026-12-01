@@ -61,7 +61,7 @@ REQUIREMENTS = [
      "11.10(e), 11.50, 11.70; Annex 11 §1, §5; ICH Q9", ["test_scoring_rules", "test_draft_review_approve_and_version", "test_ai_draft_and_review_flags",
                                                        "test_impact_ai_uses_risk_assessment"]),
     ("URS-QL-01", "Qualification", "Utilities and cleanrooms are requalified periodically to versioned, QA-approved protocols: tests per system, room, terminal filter, equipment and point of use, with acceptance criteria fixed, by room grade (EU GMP Annex 1) or from room design data, and ISO 14644-1 sampling locations from the room area.",
-     "11.10(a), 11.10(e), 11.50; Annex 11 §4, §9; Annex 15; Annex 1 §4.25–4.36", ["test_rules", "test_requalification_flow", "test_demo_and_add_on", "test_ai_reads_contractor_report", "test_system_map"]),
+     "11.10(a), 11.10(e), 11.50; Annex 11 §4, §9; Annex 15; Annex 1 §4.25–4.36", ["test_rules", "test_requalification_flow", "test_demo_and_add_on", "test_ai_reads_contractor_report", "test_system_map", "test_system_risk"]),
     ("URS-QL-02", "Qualification", "Requalification of systems serving grade A/B rooms is planned at least every 6 months and C/D every 12 (Annex 1 §4.31); tasks are released by the approved plan; results are evaluated per location, completed with an electronic signature and frozen; a failure opens an impact assessment and a deviation.",
      "11.10(e), 11.10(f), 11.50, 11.70; Annex 1 §4.31", ["test_requalification_flow"]),
     ("URS-CAL-06", "Calibration", "Overdue work is counted; tasks can be cancelled and schedules ended.", "", ["test_cancel_overdue_and_counts"]),

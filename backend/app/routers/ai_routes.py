@@ -94,4 +94,6 @@ def risk_draft(call: Call):
     ra = detail(call, call.path["risk_id"])
     if not ra["can_edit"]:
         raise ApiError(403, "forbidden", "This risk assessment cannot be changed by you.")
+    if ra["kind"] == "system":
+        raise ApiError(422, "not_available", "The AI draft is for instrument risk assessments; a system starts from the failure-mode library.")
     return run_risk(call, ra)

@@ -69,6 +69,7 @@ function Routes() {
     return gate(tenantUser, <PlanPage key={m.kind} kind={m.kind} />);
   if ((m = match("/calibration/impacts/:id", path))) return gate(tenantUser, <ImpactPage key={m.id} impactId={m.id} />);
   if ((m = match("/calibration/risk/:id", path))) return gate(tenantUser, <RiskPage key={m.id} id={m.id} />);
+  if ((m = match("/qualification/risk/:id", path))) return gate(tenantUser, <RiskPage key={m.id} id={m.id} />);
   if ((m = match("/forms/:id", path))) return gate(tenantUser, <FormPage key={m.id} id={m.id} />);
   if ((m = match("/a/:code", path))) return gate(tenantUser, <ScanCode key={m.code} code={m.code} />);
   switch (path) {
@@ -81,6 +82,7 @@ function Routes() {
     case "/maintenance/templates": return gate(tenantUser, <Templates key="pm" kind="pm" />);
     case "/calibration/impacts": return gate(tenantUser, <Impacts />);
     case "/calibration/risk": return gate(tenantUser, <RiskList />);
+    case "/qualification/risk": return gate(tenantUser, <RiskList key="system" kind="system" />);
     case "/qualification": return gate(tenantUser, <QualificationWork />);
     case "/qualification/protocols": return gate(tenantUser, <Protocols />);
     case "/qualification/rooms": return gate(tenantUser, <Rooms />);

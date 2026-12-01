@@ -10,11 +10,12 @@ import { Link, navigate } from "../lib/router";
 import { useSession } from "../lib/session";
 import type { StringKey } from "../lib/strings";
 import { nameOf } from "../lib/types";
+import { SystemRiskPage, type SRA } from "./SystemRisk";
 
 type Crit = "critical" | "major" | "minor" | "non_gmp";
 type Unit = "day" | "week" | "month" | "year";
 type State = "approved" | "review" | "draft" | "none";
-type Flag = "review_due" | "oot_since" | "criticality_differs" | "interval_differs";
+type Flag = "review_due" | "oot_since" | "criticality_differs" | "interval_differs" | "adverse_trend";
 const USES = ["product_contact", "process_control", "qc_release", "environment", "utility", "support", "non_gmp"] as const;
 const CRITS: Crit[] = ["critical", "major", "minor", "non_gmp"];
 const CRIT_TONE: Record<Crit, "danger" | "warn" | "brand" | undefined> = { critical: "danger", major: "warn", minor: "brand", non_gmp: undefined };
@@ -78,13 +79,15 @@ function missing(f: Form, differs: string[]): string[] {
   return out;
 }
 
-function FlagBadges({ flags }: { flags: Flag[] }) {
+function FlagBadges({ flags, sys }: { flags: Flag[]; sys?: boolean }) {
   const { t } = useI18n();
-  return <>{flags.map((f) => <Badge key={f} tone={f === "oot_since" || f === "review_due" ? "danger" : "warn"}>{t(`ra.flag.${f}` as StringKey)}</Badge>)}</>;
+  return <>{flags.map((f) => <Badge key={f} tone={f === "oot_since" || f === "review_due" ? "danger" : "warn"}>{t(`${sys ? "sra" : "ra"}.flag.${f}` as StringKey)}</Badge>)}</>;
 }
 
 // ================================================================== plant list
-export function RiskList() {
+export function RiskList({ kind = "instrument" }: { kind?: "instrument" | "system" }) {
+  const sys = kind === "system";
+  const base = sys ? "/qualification/risk" : "/calibration/risk";
   const { t, lang } = useI18n();
   const day = useDay();
   const every = useEvery();
@@ -92,16 +95,16 @@ export function RiskList() {
   const [state, setState] = useState<"" | State>("");
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const list = useLoad(() => get<{ items: Row[]; counts: Record<State | "total", number>; can_author: boolean }>(`/api/risk?${state ? `state=${state}&` : ""}q=${encodeURIComponent(q)}`), [state, q]);
+  const list = useLoad(() => get<{ items: Row[]; counts: Record<State | "total", number>; can_author: boolean }>(`/api/risk?kind=${kind}&${state ? `state=${state}&` : ""}q=${encodeURIComponent(q)}`), [state, q, kind]);
   const assess = async (r: Row) => {
     setBusy(r.asset_id);
-    try { const ra = await post<RA>(`/api/assets/${r.asset_id}/risk`, {}); navigate(`/calibration/risk/${ra.id}`); }
+    try { const ra = await post<RA>(`/api/assets/${r.asset_id}/risk`, {}); navigate(`${base}/${ra.id}`); }
     catch (e) { toast(errorText(e, t)); setBusy(null); }
   };
   const c = list.data?.counts;
   return (
     <>
-      <PageHead title={t("ra.title")} lead={t("ra.lead")} />
+      <PageHead title={t(sys ? "sra.title" : "ra.title")} lead={t(sys ? "sra.lead" : "ra.lead")} />
       <div className="panel">
         {c && (
           <div className="cm-kpis" style={{ borderTop: 0, borderBottom: "1px solid var(--line)" }}>
@@ -116,11 +119,11 @@ export function RiskList() {
           <input className="input" style={{ maxWidth: 280 }} placeholder={t("ra.search")} aria-label={t("ra.search")} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         {list.error ? <LoadError error={list.error} onRetry={list.reload} /> : list.data && list.data.items.length === 0 ? (
-          <Empty icon={<LuShieldCheck />} title={t("ra.empty")} body={t("ra.emptyBody")} />
+          <Empty icon={<LuShieldCheck />} title={t(sys ? "sra.empty" : "ra.empty")} body={t(sys ? "sra.emptyBody" : "ra.emptyBody")} />
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>{t("ra.col.asset")}</th><th>{t("ra.col.crit")}</th><th className="num">{t("ra.col.rpn")}</th><th>{t("ra.col.interval")}</th>
+              <thead><tr><th>{t(sys ? "sra.col.system" : "ra.col.asset")}</th><th>{t("ra.col.crit")}</th><th className="num">{t("ra.col.rpn")}</th><th>{t("ra.col.interval")}</th>
                 <th>{t("ra.col.review")}</th><th>{t("ra.col.state")}</th><th /></tr></thead>
               {!list.data ? <LoadingRows rows={6} cols={7} /> : (
                 <tbody>
@@ -137,10 +140,10 @@ export function RiskList() {
                         <td className={`small nowrap ${r.flags.includes("review_due") ? "text-danger" : ""}`}>{r.review_due ? day(r.review_due) : "—"}</td>
                         <td><div className="row wrap" style={{ gap: 4 }}>
                           <Badge tone={STATE_TONE[r.state]} dot>{t(`ra.state.${r.state}` as StringKey)}</Badge>
-                          <FlagBadges flags={r.flags} /></div></td>
+                          <FlagBadges flags={r.flags} sys={sys} /></div></td>
                         <td className="nowrap" style={{ textAlign: "end" }}>
-                          {r.draft_id ? <Link to={`/calibration/risk/${r.draft_id}`} className="btn btn-sm">{t("ra.openDraft", { v: r.draft_version ?? 1 })}</Link>
-                            : r.id ? <Link to={`/calibration/risk/${r.id}`} className="btn btn-sm">{r.number} {t("ra.version", { v: r.version ?? 1 })}</Link>
+                          {r.draft_id ? <Link to={`${base}/${r.draft_id}`} className="btn btn-sm">{t("ra.openDraft", { v: r.draft_version ?? 1 })}</Link>
+                            : r.id ? <Link to={`${base}/${r.id}`} className="btn btn-sm">{r.number} {t("ra.version", { v: r.version ?? 1 })}</Link>
                             : list.data!.can_author ? <Button size="sm" variant="primary" icon={<LuFilePlus2 />} busy={busy === r.asset_id} onClick={() => assess(r)}>{t("ra.assess")}</Button> : null}
                         </td>
                       </tr>
@@ -206,6 +209,7 @@ export function RiskPage({ id }: { id: string }) {
   const prop = useMemo(() => (f ? propose(f.use_area, f.severity, f.occurrence, f.detectability) : null), [f]);
   if (error) return <div className="panel"><LoadError error={error} onRetry={reload} /></div>;
   if (!x || !f) return <div className="panel"><div className="panel-body"><div className="skeleton" style={{ width: "40%" }} /></div></div>;
+  if ((x as unknown as { kind?: string }).kind === "system") return <SystemRiskPage x={x as unknown as SRA} setData={(r) => setData(r as unknown as RA)} />;
   const edit = x.can_edit;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => { setF({ ...f, [k]: v }); setDirty(true); };
   const differs: string[] = [];
@@ -503,19 +507,19 @@ export function AssetRisk({ assetId }: { assetId: string }) {
   const every = useEvery();
   const [busy, setBusy] = useState(false);
   const { data, error, reload } = useLoad(() => get<{ current: (RA & { rpn: number | null }) | null; draft: { id: string; version: number } | null;
-    flags: Flag[]; can_create: boolean; versions: { id: string; version: number; status: RA["status"]; approved_at: string | null }[] }>(`/api/assets/${assetId}/risk`), [assetId]);
+    flags: Flag[]; can_create: boolean; kind?: "instrument" | "system"; versions: { id: string; version: number; status: RA["status"]; approved_at: string | null }[] }>(`/api/assets/${assetId}/risk`), [assetId]);
   if (error) return <div className="panel"><LoadError error={error} onRetry={reload} /></div>;
   if (!data) return <div className="panel"><div className="panel-body"><div className="skeleton" style={{ width: "40%" }} /></div></div>;
   const start = async () => {
     setBusy(true);
-    try { const ra = await post<RA>(`/api/assets/${assetId}/risk`, {}); navigate(`/calibration/risk/${ra.id}`); }
+    try { const ra = await post<RA>(`/api/assets/${assetId}/risk`, {}); navigate(`${data?.kind === "system" ? "/qualification/risk" : "/calibration/risk"}/${ra.id}`); }
     catch (e) { toast(errorText(e, t)); setBusy(false); }
   };
   const c = data.current;
   return (
     <section className="panel">
       <div className="panel-head"><h3>{t("ra.assetTab")}</h3><span className="spacer" />
-        {data.draft ? <Link to={`/calibration/risk/${data.draft.id}`} className="btn btn-sm">{t("ra.openDraft", { v: data.draft.version })}</Link>
+        {data.draft ? <Link to={`${data?.kind === "system" ? "/qualification/risk" : "/calibration/risk"}/${data.draft.id}`} className="btn btn-sm">{t("ra.openDraft", { v: data.draft.version })}</Link>
           : !c && data.can_create ? <Button size="sm" variant="primary" icon={<LuFilePlus2 />} busy={busy} onClick={start}>{t("ra.assess")}</Button> : null}
       </div>
       <div className="panel-body stack">
@@ -524,8 +528,8 @@ export function AssetRisk({ assetId }: { assetId: string }) {
         {c && (
           <>
             <div className="row wrap" style={{ gap: 8 }}>
-              <Link to={`/calibration/risk/${c.id}`} className="mono-id cell-main">{t("ra.assetCurrent", { number: c.number, v: c.version })}</Link>
-              <FlagBadges flags={data.flags} />
+              <Link to={`${data?.kind === "system" ? "/qualification/risk" : "/calibration/risk"}/${c.id}`} className="mono-id cell-main">{t("ra.assetCurrent", { number: c.number, v: c.version })}</Link>
+              <FlagBadges flags={data.flags} sys={data.kind === "system"} />
             </div>
             <dl className="facts" style={{ margin: 0 }}>
               <div><dt>{t("ra.criticality")}</dt><dd>{c.criticality ? <Badge tone={CRIT_TONE[c.criticality]}>{t(`crit.${c.criticality}` as StringKey)}</Badge> : "—"}</dd></div>
