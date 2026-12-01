@@ -55,6 +55,7 @@ function groupsFor(isPlatform: boolean, isAdmin: boolean, canAudit: boolean): Na
     { title: "nav.qualification", items: [
       { to: "/qualification", label: "nav.qlWork", icon: <LuWind /> },
       { to: "/qualification/protocols", label: "nav.qlProtocols", icon: <LuListChecks /> },
+      { to: "/qualification/map", label: "nav.qlMap", icon: <LuNetwork /> },
       { to: "/qualification/rooms", label: "nav.qlRooms", icon: <LuDoorOpen /> },
       { to: "/plans/qualification", label: "nav.qlPlan", icon: <LuCalendarRange /> },
     ] },
@@ -92,7 +93,7 @@ function FindCode() {
 
 function isCurrent(path: string, to: string) {
   if (to === "/calibration" && /^\/calibration\/(templates|impacts|risk)/.test(path)) return false;
-  if (to === "/qualification" && /^\/qualification\/(protocols|rooms)/.test(path)) return false;
+  if (to === "/qualification" && /^\/qualification\/(protocols|rooms|map)/.test(path)) return false;
   if (to === "/maintenance" && /^\/maintenance\/templates/.test(path)) return false;
   return to === "/" ? path === "/" : path === to || path.startsWith(to + "/");
 }

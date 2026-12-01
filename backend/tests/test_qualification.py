@@ -278,3 +278,36 @@ def test_ai_reads_contractor_report(plant, server, platform, fake_ai):
     b = next(x for x in t["qual"]["blocks"] if x["test_id"] == tests["RM-TEMP"] and x["subject"] == subj["R-105"])
     assert b["status"] == "pass" and all(r["source"] == "ai" for r in b["rows"])
     assert t["ai"]["status"] == "accepted" and "RM-TEMP|R-105|4|t" in t["ai"]["changed_fields"]
+
+
+def test_system_map(plant):
+    admin, site = plant["admin"], plant["site"]
+    status, m, _ = admin.get(f"/api/qual/map?site_id={site}")
+    assert status == 200 and m["can_edit"] and m["classes"]["HEPA"] and m["classes"]["POU"]
+    rooms = {r["code"]: r for r in m["rooms"]}
+    assets = {a["code"]: a for a in m["assets"]}
+    ahu1, ca = assets["AHU-01"], assets["CA-01"]
+    assert ahu1["role"] == "system" and rooms["R-101"]["served_by"] == ahu1["id"] and rooms["R-104"]["served_by"] is None
+    st, pou, _ = admin.post("/api/assets", {"site_id": site, "code": "CA-01-PX", "name_en": "Air outlet", "class_id": m["classes"]["POU"]})
+    assert st == 200, pou
+    moves = [{"kind": "room", "id": rooms["R-104"]["id"], "to": f"a:{ahu1['id']}"},
+             {"kind": "asset", "id": assets["HEPA-101-2"]["id"], "to": f"r:{rooms['R-104']['id']}"},
+             {"kind": "asset", "id": pou["id"], "to": f"a:{ca['id']}"},
+             {"kind": "room", "id": rooms["R-103"]["id"], "to": None}]
+    assert admin.post("/api/qual/map", {"site_id": site, "moves": moves})[0] == 422            # a reason is required
+    status, m2, _ = admin.post("/api/qual/map", {"site_id": site, "moves": moves, "reason": "Linked after the HVAC drawings review"})
+    assert status == 200, m2
+    rooms2 = {r["code"]: r for r in m2["rooms"]}
+    a2 = {a["code"]: a for a in m2["assets"]}
+    assert rooms2["R-104"]["served_by"] == ahu1["id"] and rooms2["R-103"]["served_by"] is None
+    assert a2["HEPA-101-2"]["location_code"] == "R-104" and a2["HEPA-101-2"]["parent_id"] is None
+    assert a2["CA-01-PX"]["parent_id"] == ca["id"]
+    # a point of use cannot be a system's sibling of another site, equipment is not hung under a system
+    bad = [{"kind": "asset", "id": ahu1["id"], "to": f"a:{ca['id']}"}]
+    assert admin.post("/api/qual/map", {"site_id": site, "moves": bad, "reason": "x test"})[0] == 422
+    # the grid of AHU-01 now holds R-104 and its filter, and no longer R-103
+    status, sch, _ = admin.get(f"/api/assets/{ahu1['id']}/work")
+    task = next(t for t in sch["tasks"] if t["kind"] == "qualification" and t["status"] not in ("completed", "cancelled"))
+    _, t, _ = admin.get(f"/api/tasks/{task['id']}")
+    codes = {s["code"] for s in t["qual"]["subjects"]}
+    assert {"R-104", "HEPA-101-2"} <= codes and "R-103" not in codes

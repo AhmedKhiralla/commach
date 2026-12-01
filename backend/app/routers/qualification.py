@@ -444,3 +444,105 @@ def signed_results(call: Call, task: dict) -> list[dict]:
              "vals": r["vals"], "outcome": r["outcome"], "file_id": str(r["file_id"]) if r["file_id"] else None}
             for r in call.tx.q("SELECT q.*, t.code FROM qual_results q JOIN qual_tests t ON t.id = q.test_id WHERE q.task_id = %s"
                                " ORDER BY t.seq, coalesce(q.asset_id, q.room_id), q.seq", task["id"])]
+
+
+# ================================================================== system map (drag and drop)
+CLOSED_SQL = "('retired', 'disposed', 'transferred')"
+
+
+@endpoint(auth="tenant_user")
+def system_map(call: Call):
+    """Everything the qualification links connect, for one site: systems, rooms, filters, points of use, equipment."""
+    from ..perms import can_edit_site, visible_site_ids
+    sites = visible_site_ids(call)
+    site_id = call.query.get("site_id") or (sites[0] if sites else call.tx.val("SELECT id FROM sites ORDER BY code LIMIT 1"))
+    return map_data(call, site_id)
+
+
+def map_data(call: Call, site_id) -> dict:
+    from ..perms import can_edit_site
+    if not site_id:
+        return {"site_id": None, "systems": [], "rooms": [], "assets": [], "can_edit": False, "classes": {}}
+    require_site(call, str(site_id))
+    assets = call.tx.q(
+        "SELECT a.id, a.code, a.name_en, a.name_ar, a.parent_id, a.location_id, a.status, a.qualification_required,"
+        " c.code AS class_code, c.qual_role, c.category, l.code AS location_code"
+        " FROM assets a JOIN asset_classes c ON c.id = a.class_id LEFT JOIN locations l ON l.id = a.location_id"
+        f" WHERE a.site_id = %s::uuid AND a.status NOT IN {CLOSED_SQL}"
+        " AND (c.qual_role IS NOT NULL OR c.code = 'AHU' OR c.category = 'utility' OR a.qualification_required) ORDER BY a.code", str(site_id))
+    for a in assets:
+        a["role"] = a["qual_role"] or "system"
+    rooms = call.tx.q(
+        "SELECT l.id, l.code, l.name_en, l.name_ar, l.cleanroom_grade AS grade, rs.served_by, rs.area_m2, rs.unidirectional"
+        " FROM locations l LEFT JOIN room_specs rs ON rs.location_id = l.id WHERE l.site_id = %s::uuid AND l.kind = 'room' AND l.active"
+        " ORDER BY l.code", str(site_id))
+    classes = {r["code"]: str(r["id"]) for r in call.tx.q("SELECT id, code FROM asset_classes WHERE code IN ('HEPA', 'POU', 'LAF') AND active")}
+    return {"site_id": str(site_id), "assets": assets, "rooms": rooms, "classes": classes,
+            "can_edit": can_edit_site(call, str(site_id)) and _can_edit(call)}
+
+
+class MoveIn(BaseModel):
+    kind: Literal["room", "asset"]
+    id: str
+    to: str | None = Field(default=None, description="room: the system serving it; asset: a room ('r:id'), a system/equipment ('a:id') or none")
+
+
+class MovesIn(BaseModel):
+    site_id: str
+    moves: list[MoveIn] = Field(min_length=1, max_length=500)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@endpoint(auth="tenant_user", body=MovesIn)
+def save_map(call: Call):
+    """Apply the links made on the system map, with one reason recorded in the audit trail."""
+    from ..perms import can_edit_site
+    b: MovesIn = call.body
+    require_site(call, b.site_id)
+    if not (can_edit_site(call, b.site_id) and _can_edit(call)):
+        raise ApiError(403, "forbidden", "Engineering or QA access at this site is required to change the links.")
+    call.tx.reason(b.reason.strip())
+    for i, m in enumerate(b.moves):
+        if m.kind == "room":
+            loc = call.tx.one("SELECT id, site_id, kind FROM locations WHERE id = %s::uuid", m.id)
+            if not loc or str(loc["site_id"]) != b.site_id or loc["kind"] != "room":
+                raise bad(f"moves.{i}", "Choose a room of this site.")
+            if m.to:
+                sysa = call.tx.one("SELECT site_id FROM assets WHERE id = %s::uuid", m.to.removeprefix("a:"))
+                if not sysa or str(sysa["site_id"]) != b.site_id:
+                    raise bad(f"moves.{i}", "Choose a system of this site.")
+            call.tx.x("INSERT INTO room_specs (location_id, tenant_id, served_by) VALUES (%s, %s, %s::uuid)"
+                      " ON CONFLICT (location_id) DO UPDATE SET served_by = EXCLUDED.served_by",
+                      loc["id"], call.tenant_id, m.to.removeprefix("a:") if m.to else None)
+            continue
+        a = call.tx.one("SELECT a.id, a.site_id, a.location_id, c.qual_role, c.code AS class_code FROM assets a"
+                        " JOIN asset_classes c ON c.id = a.class_id WHERE a.id = %s::uuid", m.id)
+        if not a or str(a["site_id"]) != b.site_id:
+            raise bad(f"moves.{i}", "Choose an asset of this site.")
+        role = a["qual_role"]
+        if m.to is None:
+            # back to the tray: a filter or point of use loses its parent; equipment and filters keep their room
+            call.tx.x("UPDATE assets SET parent_id = NULL WHERE id = %s AND parent_id IS NOT NULL", a["id"])
+        elif m.to.startswith("r:"):
+            room = call.tx.one("SELECT id, site_id, kind FROM locations WHERE id = %s::uuid", m.to[2:])
+            if not room or str(room["site_id"]) != b.site_id:
+                raise bad(f"moves.{i}", "Choose a room of this site.")
+            if role not in ("filter", "equipment", "point"):
+                raise bad(f"moves.{i}", "Only filters, equipment and points of use are placed in rooms here.")
+            # a terminal filter placed in a room belongs to the room, not to a LAF unit
+            call.tx.x("UPDATE assets SET location_id = %s, parent_id = CASE WHEN %s = 'point' THEN parent_id ELSE NULL END WHERE id = %s",
+                      room["id"], role, a["id"])
+        elif m.to.startswith("a:"):
+            target = call.tx.one("SELECT a.id, a.site_id, a.location_id, c.qual_role, c.code AS class_code FROM assets a"
+                                 " JOIN asset_classes c ON c.id = a.class_id WHERE a.id = %s::uuid", m.to[2:])
+            if not target or str(target["site_id"]) != b.site_id or target["id"] == a["id"]:
+                raise bad(f"moves.{i}", "Choose a system or equipment of this site.")
+            if role == "point" or role == "filter" or role is None:
+                # points of use hang under their system; filters under a LAF unit (and sit in its room)
+                call.tx.x("UPDATE assets SET parent_id = %s, location_id = coalesce(%s, location_id) WHERE id = %s",
+                          target["id"], target["location_id"] if role == "filter" else None, a["id"])
+            else:
+                raise bad(f"moves.{i}", "Equipment is placed in a room, not under a system.")
+        else:
+            raise bad(f"moves.{i}", "Unknown target.")
+    return map_data(call, b.site_id)

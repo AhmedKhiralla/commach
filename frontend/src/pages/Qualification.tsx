@@ -307,7 +307,7 @@ export function Rooms() {
   return (
     <>
       <Link to="/qualification" className="back-link"><LuArrowLeft className="flip-rtl" aria-hidden /> {t("qlw.title")}</Link>
-      <PageHead title={t("rm.title")} lead={t("rm.lead")} />
+      <PageHead title={t("rm.title")} lead={t("rm.lead")} actions={<Link to="/qualification/map" className="btn">{t("sm.title")}</Link>} />
       <div className="panel">
         {list.error ? <LoadError error={list.error} onRetry={list.reload} /> : list.data && !list.data.items.length ? (
           <Empty icon={<LuDoorOpen />} title={t("rm.empty")} body={t("rm.emptyBody")} />

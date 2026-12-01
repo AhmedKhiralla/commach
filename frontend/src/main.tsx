@@ -33,6 +33,7 @@ import { DeviationPage, Deviations } from "./pages/Deviations";
 import { ImpactPage, Impacts } from "./pages/Impacts";
 import { RiskList, RiskPage } from "./pages/Risk";
 import { ProtocolPage, Protocols, Rooms } from "./pages/Qualification";
+import { SystemMap } from "./pages/SystemMap";
 import { TaskPage } from "./pages/TaskPage";
 import { Templates } from "./pages/Templates";
 
@@ -83,6 +84,7 @@ function Routes() {
     case "/qualification": return gate(tenantUser, <QualificationWork />);
     case "/qualification/protocols": return gate(tenantUser, <Protocols />);
     case "/qualification/rooms": return gate(tenantUser, <Rooms />);
+    case "/qualification/map": return gate(tenantUser, <SystemMap />);
     case "/forms": return gate(tenantUser, <FormsPage />);
     case "/analysis": return gate(tenantUser, <AnalysisPage />);
     case "/ask": return gate(tenantUser, <AskPage />);

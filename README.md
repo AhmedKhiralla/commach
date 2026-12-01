@@ -157,6 +157,10 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
   - **Rooms** are the register's room locations with grade (A–D, CNC), ISO class, area, volume, unidirectional flow,
     design air changes, pressure difference, temperature and humidity range, and the AHU that serves them. Terminal
     HEPA filters are assets in the room; points of use (air, N₂, steam) are child assets of their system.
+  - **System map**: a drag-and-drop board per site — a column per AHU and utility system, a tray of what is not
+    linked. Drag rooms onto the AHU serving them, filters onto a room or LAF unit, points of use onto their system
+    (or use each card's "Move to" menu); quick-add filters and points of use; changes are saved together with one
+    reason in the audit trail.
   - **Protocols** (QA-approved, versioned): tests on the system, its rooms, their filters, equipment (LAF units,
     storage areas) or points of use; measured parameters with limits that are fixed, by room grade (Annex 1 Table 1),
     from the room's design data, the asset's range, or ±% of a design value; pass/fail and visual tests with
