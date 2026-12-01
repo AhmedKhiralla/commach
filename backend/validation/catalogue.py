@@ -160,6 +160,8 @@ TESTS = {
                                         "Values per location, not averages; unmatched rows listed; disagreement flagged; acceptance with changed fields recorded."),
     "test_system_map": ("On the system map, rooms are linked to the AHU that serves them, filters to rooms or LAF units and points of use to their system, with a reason; the requalification follows the links.",
                         "Links saved with the reason; wrong moves refused; the AHU's grid shows the new room and filter."),
+    "test_system_risk": ("A system risk assessment (FMEA) starts from the failure-mode library linked to the protocol's tests, raises occurrence from the system's own trends, proposes criticality and interval from the grades served, and cannot be approved while a significant failure mode is found by no test and has no other control.",
+                         "Failure modes and test links as expected; occurrence hint applied; major / 12 months proposed; approval refused then signed once a control is stated; adverse-trend flag; PDF printed; instrument and system lists kept apart."),
     "test_demo_and_add_on": ("The qualification demo loads with the plant or later onto it once; LAF filters stay with their unit; class roles are editable.",
                              "Protocols approved, rooms, filters, points of use, schedules, history and an open task ready to complete; second load refused."),
     "test_scoring_rules": ("The proposed criticality and interval follow the documented rules; occurrence follows the history; review flags are raised.",
