@@ -13,6 +13,7 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
 from starlette.routing import Route
 
 from .config import settings
+from .routers import maintenance as mnt_r
 from .routers import forms as forms_r
 from .routers import analysis, assistant, qualification as qual_r, risk as risk_r, system
 from .routers import (ai_routes, assets, audit_trail, auth, company, excel, files, hierarchy, integration, labels, lists, todo,
@@ -197,6 +198,22 @@ API_ROUTES = [
     Route("/api/tasks/{task_id}/qual-results", qual_r.put_qual_results, methods=["PUT"]),
     Route("/api/tasks/{task_id}/qual-report", qual_r.read_report, methods=["POST"]),
     Route("/api/tasks/{task_id}/qual-report.pdf", qual_r.report_pdf, methods=["GET"]),
+    Route("/api/work-orders", mnt_r.list_work_orders, methods=["GET"]),
+    Route("/api/work-orders", mnt_r.report, methods=["POST"]),
+    Route("/api/work-orders/{wo_id}", mnt_r.get_work_order, methods=["GET"]),
+    Route("/api/work-orders/{wo_id}", mnt_r.record, methods=["PATCH"]),
+    Route("/api/work-orders/{wo_id}/start", mnt_r.start, methods=["POST"]),
+    Route("/api/work-orders/{wo_id}/complete", mnt_r.complete, methods=["POST"]),
+    Route("/api/work-orders/{wo_id}/verify", mnt_r.verify, methods=["POST"]),
+    Route("/api/work-orders/{wo_id}/send-back", mnt_r.send_back, methods=["POST"]),
+    Route("/api/work-orders/{wo_id}/cancel", mnt_r.cancel, methods=["POST"]),
+    Route("/api/work-orders/{wo_id}/pdf", mnt_r.wo_pdf, methods=["GET"]),
+    Route("/api/spare-parts", mnt_r.list_parts, methods=["GET"]),
+    Route("/api/spare-parts", mnt_r.create_part, methods=["POST"]),
+    Route("/api/spare-parts/{part_id}", mnt_r.get_part, methods=["GET"]),
+    Route("/api/spare-parts/{part_id}", mnt_r.update_part, methods=["PATCH"]),
+    Route("/api/spare-parts/{part_id}/receive", mnt_r.receive, methods=["POST"]),
+    Route("/api/spare-parts/{part_id}/count", mnt_r.count, methods=["POST"]),
     Route("/api/tasks/{task_id}/qual-tests/apply", qual_r.apply_test_records, methods=["POST"]),
     Route("/api/tasks/{task_id}/qual-tests/{test_id}", qual_r.put_test_record, methods=["PUT"]),
     Route("/api/tasks/{task_id}/qual-tests/{test_id}/sign", qual_r.sign_test, methods=["POST"]),

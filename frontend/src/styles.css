@@ -2070,3 +2070,10 @@ a.cm-tree-name:hover { color: var(--brand); text-decoration: underline; }
 .cm-fm-body { padding-inline-start: 34px; display: grid; gap: 8px; grid-template-columns: 1fr 1fr; }
 .cm-fm-body > .field:nth-child(4), .cm-fm-body > .field:nth-child(5), .cm-fm-body > p { grid-column: 1 / -1; }
 @media (max-width: 800px) { .cm-fm-body { grid-template-columns: 1fr; } }
+
+/* breakdowns */
+.cm-wo-hits { margin: 4px 0 0; border: 1px solid var(--line); border-radius: var(--r-md); max-height: 240px; overflow: auto; }
+.cm-wo-hits button { display: block; width: 100%; text-align: start; padding: 6px 10px; border: 0; background: none; font: inherit; cursor: pointer; }
+.cm-wo-hits button:hover, .cm-wo-hits button:focus { background: var(--brand-soft); }
+.cm-wo-hits li { padding: 0; border-bottom: 1px solid var(--line); }
+.cm-wo-hits li:last-child { border-bottom: 0; }

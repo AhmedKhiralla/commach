@@ -137,3 +137,8 @@ Demo data belongs in a demonstration company, not in a validated production comp
 - **OQ:** run the automated test suite against the deployed version and execute the scripted test cases in the
   validation pack. These cover sign-in, roles, signatures and transitions, the audit trail and its verification, imports, labels and exports.
 - **PQ:** the customer's own register, roles and procedures.
+
+- Breakdown work orders: the technician signs the repair (`breakdown_completed`) and a different person verifies it
+  (`breakdown_verified`), which also signs the asset's return to service; taking the asset out of service at the start
+  is signed (`out_of_service`). A trigger freezes a completed work order except for its verification; a closed one is
+  frozen. The spare parts ledger is append-only (no update or delete), and stock on hand changes only through it.

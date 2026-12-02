@@ -331,6 +331,7 @@ def load_sample(call: Call):
     cal_counts["forms"] = load_forms(call)
     cal_counts.update(load_phase6(call, sid, ids, today))
     cal_counts["risk_assessments"] = load_risk(call, sid, ids, today)
+    cal_counts.update(load_maintenance(call, sid, ids, vendors, today))
     if b.qualification:
         cal_counts.update(load_qualification(call, sid, today))
     tx.x("SELECT set_config('app.status_change', '', true)")
@@ -1357,3 +1358,116 @@ def load_qualification_demo(call: Call):
     tx.x("SELECT set_config('app.status_change', '', true)")
     tx.event("SAMPLE_DATA", "sites", str(site["id"]), "Qualification demo", out)
     return {"site_id": str(site["id"]), "site_code": site["code"], **out}
+
+
+# ---------------------------------------------------------------- spare parts store and breakdowns
+# (code, name_en, name_ar, part_no, manufacturer, unit, store location, reorder level, reorder qty, unit cost EGP, critical,
+#  fits, stock received over the year, stock on hand now)
+SPARES = [
+    ("SP-1001", "Punch tip lubricant (food grade), 400 g", "مادة تشحيم أطراف البنش (غذائية) 400 جم", "LUB-FG-400", "Klüber", "can", "A-01-2", 2, 6, 450, False, ["TP-01", "TP-02"], 12, 3),
+    ("SP-1002", "Impeller shaft seal", "مانع تسرب عمود المروحة", "RMG-300-SS", "Saral", "pcs", "A-02-1", 1, 2, 6800, True, ["RMG-01"], 2, 0),
+    ("SP-1003", "Heater cartridge 230 V 400 W", "سخان خرطوشة 230 فولت 400 وات", "HC-230-400", "Uhlmann", "pcs", "B-01-3", 4, 8, 1250, True, ["BL-01", "BL-02"], 10, 6),
+    ("SP-1004", "Pre-filter G4 592×592×48", "فلتر أولي G4 592×592×48", "G4-592-48", "Camfil", "pcs", "C-03-1", 8, 24, 380, False, ["AHU-01", "AHU-02", "AHU-03", "AHU-04"], 24, 10),
+    ("SP-1005", "V-belt SPA 1250", "سير SPA 1250", "SPA-1250", "Gates", "pcs", "C-01-4", 2, 4, 320, False, ["AHU-01", "AHU-02"], 6, 4),
+    ("SP-1006", "Air / oil separator element", "عنصر فاصل الهواء / الزيت", "SEP-0750", "Atlas Copco", "pcs", "C-02-2", 1, 2, 9500, True, ["CA-01"], 2, 1),
+    ("SP-1007", "Compressor oil 5 L", "زيت ضاغط 5 لتر", "OIL-C5", "Atlas Copco", "can", "C-02-3", 2, 4, 2100, False, ["CA-01"], 6, 5),
+    ("SP-1008", "HPLC pump seal kit", "طقم موانع تسرب مضخة HPLC", "5063-6589", "Agilent", "kit", "D-01-1", 1, 2, 7400, False, ["HPLC-01"], 3, 2),
+    ("SP-1009", "Proximity sensor M12 PNP", "حساس تقارب M12 PNP", "PRX-M12-PNP", "Sick", "pcs", "B-02-1", 2, 4, 1600, True, ["BL-01", "BL-02", "CT-01", "CT-02"], 6, 3),
+    ("SP-1010", "Solenoid valve 24 V DC 5/2", "صمام كهرومغناطيسي 24 فولت 5/2", "SV-24-52", "Festo", "pcs", "B-02-2", 1, 2, 2900, True, ["TP-01", "TP-02", "CP-01"], 3, 2),
+    ("SP-1011", "Contactor 3P 25 A", "كونتاكتور 3 أقطاب 25 أمبير", "CT-25-3P", "Schneider", "pcs", "B-03-1", 2, 4, 850, False, [], 6, 4),
+    ("SP-1012", "Timing belt HTD 8M-1200", "سير توقيت HTD 8M-1200", "HTD-8M-1200", "Gates", "pcs", "B-01-1", 1, 2, 1100, False, ["CT-01"], 2, 1),
+]
+
+# (asset, days ago, hours down (0: kept running), priority, category, symptom, cause, action, labour h, parts [(spare code, qty)],
+#  status, GMP impact note)
+BREAKDOWNS = [
+    ("BL-01", 330, 6.5, "high", "electrical", "Forming station heater not reaching temperature; blisters not formed",
+     "Heater cartridge burnt out", "Replaced heater cartridge, checked thermocouple and forming temperature", 3, [("SP-1003", 1)], "closed", None),
+    ("CT-01", 290, 4, "high", "mechanical", "Cartons jamming at the folding station", "Timing belt teeth worn",
+     "Replaced timing belt, re-timed folding station", 2.5, [("SP-1012", 1)], "closed", None),
+    ("TP-02", 250, 3, "urgent", "pneumatic", "Feeder not filling; air leak noise", "Solenoid valve coil failed",
+     "Replaced solenoid valve, leak tested", 1.5, [("SP-1010", 1)], "closed", None),
+    ("RMG-01", 200, 30, "urgent", "mechanical", "Leak of granules around the impeller shaft",
+     "Impeller shaft seal worn", "Replaced impeller shaft seal; cleaned and line cleared", 6, [("SP-1002", 1)], "closed",
+     "Granules may have reached the shaft housing during the batch in process; QA to assess"),
+    ("BL-02", 150, 2, "normal", "instrument", "Missing-tablet detection rejecting good blisters", "Proximity sensor misaligned and damaged",
+     "Replaced proximity sensor, re-set detection with challenge blisters", 1.5, [("SP-1009", 1)], "closed", None),
+    ("CA-01", 95, 8, "high", "wear", "Compressor tripping on high temperature", "Separator element blocked, oil degraded",
+     "Replaced separator element and oil", 4, [("SP-1006", 1), ("SP-1007", 1)], "closed", None),
+    ("CT-02", 40, 1.5, "normal", "electrical", "Main motor not starting", "Contactor contacts welded", "Replaced contactor",
+     1, [("SP-1011", 1)], "closed", None),
+    ("BL-01", 18, 5, "high", "instrument", "Missing-tablet detection rejecting good blisters after a format change",
+     "Proximity sensor cable damaged in the format change", "Replaced sensor and cable guide, challenge test passed", 2, [("SP-1009", 2)], "closed", None),
+    ("BL-02", 3, 0, "normal", "electrical", "Sealing heater alarm intermittently", "Heater cartridge resistance out of range",
+     "Replaced heater cartridge", 1.5, [("SP-1003", 1)], "completed", None),
+    ("TP-01", 1, None, "urgent", None, "Abnormal knocking from the turret at high speed; press stopped", None, None, None,
+     [("SP-1010", 1)], "in_progress", None),
+    ("CP-01", 0, 0, "normal", None, "Spray gun 2 dripping between cycles", None, None, None, [], "reported", None),
+]
+
+
+def load_maintenance(call: Call, sid: str, ids: dict[str, str], vendors: dict[str, str], today: dt.date) -> dict:
+    """A spare parts store whose parts match the PM checklists (so the 90-day forecast shows real shortfalls) and a year
+    of breakdown work orders: closed, one to verify, one in repair and one just reported. Ledger lines are written in date
+    order so the running balance reads true."""
+    from .. import notify
+    tx, tid = call.tx, call.tenant_id
+    now = dt.datetime.now(dt.timezone.utc)
+    part_ids: dict[str, str] = {}
+    for (code, en, ar, pn, mfr, unit, loc, mn, rq, cost, crit, fits, received, on_hand) in SPARES:
+        part_ids[code] = str(tx.val(
+            "INSERT INTO spare_parts (tenant_id, site_id, code, name_en, name_ar, part_no, manufacturer, unit, store_location, min_qty,"
+            " reorder_qty, unit_cost, critical, asset_ids, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " %s::uuid[], 'demo') RETURNING id", tid, sid, code, en, ar, pn, mfr, unit, loc, mn, rq, cost, crit, [ids[c] for c in fits if c in ids]))
+    moves: list[tuple] = []          # (when, part code, kind, qty, ref_type, ref_id, ref_label, doc_no, reason, by)
+    used: dict[str, int] = {}
+    n = 0
+    for (code, days, down_h, prio, cat, symptom, cause, action, hours, parts, status, gmp) in BREAKDOWNS:
+        if code not in ids:
+            continue
+        reported = now - dt.timedelta(days=days, hours=3 + n % 5)
+        started = reported + dt.timedelta(minutes=25) if status != "reported" else None
+        finished = reported + dt.timedelta(hours=max(1.0, (down_h or 2) - 0.5)) if status in ("closed", "completed") else None
+        verified = reported + dt.timedelta(hours=down_h or 3) if status == "closed" else None
+        number = notify._number(tx, tid, "WO", 4)
+        wid = tx.val(
+            "INSERT INTO work_orders (tenant_id, site_id, asset_id, number, status, priority, symptom, machine_down, reported_at,"
+            " reported_by_name, started_at, started_by_name, failure_category, cause, action_taken, labour_hours, finished_at, gmp_impact,"
+            " gmp_impact_note, post_checks, completed_at, completed_by_name, verified_at, verified_by_name, returned_to_service, source)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'Production operator (demo)', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " %s, %s, false, 'demo') RETURNING id",
+            tid, sid, ids[code], number, status, prio, symptom, down_h != 0, reported, started,
+            "Maintenance technician (demo)" if started else None, cat, cause, action, hours, finished, bool(gmp), gmp,
+            "Functional test and line clearance done" if finished else None, finished, "Maintenance technician (demo)" if finished else None,
+            verified, "Engineering manager (demo)" if verified else None)
+        for pcode, q in parts:
+            sp = next(x for x in SPARES if x[0] == pcode)
+            tx.x("INSERT INTO work_order_parts (tenant_id, work_order_id, spare_part_id, name, part_no, qty, unit) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                 tid, wid, part_ids[pcode], sp[1], sp[3], q, sp[5])
+            if status in ("closed", "completed"):
+                used[pcode] = used.get(pcode, 0) + q
+                moves.append((finished, pcode, "issue", -q, "work_order", wid, f"{number} {code}", None, None, "Maintenance technician (demo)"))
+        if gmp:
+            dnum = notify._number(tx, tid, "DEV", 3)
+            did = tx.val("INSERT INTO deviations (tenant_id, site_id, asset_id, number, title, description, kind, work_order_id, status,"
+                         " closed_at, closed_by_name, root_cause, actions, source) VALUES (%s, %s, %s, %s, %s, %s, 'breakdown', %s, 'closed', %s,"
+                         " 'QA approver (demo)', %s, %s, 'demo') RETURNING id", tid, sid, ids[code], dnum,
+                         f"Breakdown {number} of {code} with GMP impact", f"{symptom}. GMP impact: {gmp}", wid, verified,
+                         cause, "Batch reviewed: no granules found in the retained samples; batch released.")
+            tx.x("UPDATE work_orders SET deviation_id = %s WHERE id = %s", did, wid)
+        n += 1
+    for (code, en, ar, pn, mfr, unit, loc, mn, rq, cost, crit, fits, received, on_hand) in SPARES:
+        opening = received // 2 + received % 2
+        moves.append((now - dt.timedelta(days=360), code, "adjust", opening, None, None, None, None, "Opening stock", "Store keeper (demo)"))
+        if received - opening:
+            moves.append((now - dt.timedelta(days=340), code, "receipt", received - opening, None, None, None,
+                          f"GRN-{today.year - 1}-{int(_h(code) * 900) + 100}", None, "Store keeper (demo)"))
+        pm_used = received - used.get(code, 0) - on_hand            # the rest went to preventive maintenance
+        for i in range(pm_used):
+            moves.append((now - dt.timedelta(days=300 - i * (280 // max(1, pm_used))), code, "issue", -1, None, None,
+                          "Preventive maintenance (demo)", None, None, "Store keeper (demo)"))
+    for when, code, kind, qty, rt, rid, label, doc, reason, by in sorted(moves, key=lambda m: m[0]):
+        tx.x("INSERT INTO stock_movements (tenant_id, part_id, kind, qty, balance_after, ref_type, ref_id, ref_label, doc_no, reason, user_name,"
+             " source, created_at) VALUES (%s, %s, %s, %s, 0, %s, %s, %s, %s, %s, %s, 'demo', %s)",
+             tid, part_ids[code], kind, qty, rt, rid, label, doc, reason, by, when)
+    return {"spare_parts": len(SPARES), "work_orders": n}

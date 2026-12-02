@@ -1,13 +1,15 @@
 // The PM checklist as the technician works it on a phone or tablet: OK / not OK / N/A with remarks, readings with
 // limits, values and photos; and the spare parts used.
 import { useRef, useState } from "react";
-import { LuCamera, LuCircleCheck, LuCircleX, LuPlus, LuTrash2 } from "react-icons/lu";
-import { Button, Notice, errorText } from "../components/ui";
-import { upload } from "../lib/api";
+import { LuCamera, LuCircleCheck, LuCircleX, LuPackage, LuPlus, LuTrash2 } from "react-icons/lu";
+import { Badge, Button, Notice, errorText, useLoad } from "../components/ui";
+import { get, upload } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { InOut, inLimits, type Row } from "./TaskPage";
 
-export interface Part { name: string; part_no: string; qty: string; unit: string; notes: string }
+export interface Part { name: string; part_no: string; qty: string; unit: string; notes: string; spare_part_id?: string | null }
+export interface StockPart { id: string; code: string; name_en: string; part_no: string | null; unit: string; on_hand: number;
+  min_qty: number; store_location: string | null; fits: boolean; state: "ok" | "low" | "out" }
 
 function answered(r: Row) {
   if (r.item_type === "check") return ["ok", "not_ok", "na"].includes(r.value_text);
@@ -111,46 +113,76 @@ export function PmChecklist({ rows, edit, template, onChange }: {
   );
 }
 
-export function PmParts({ parts, edit, suggested, onChange }: {
+export function PmParts({ parts, edit, suggested, onChange, siteId, assetId, title }: {
   parts: Part[]; edit: boolean; suggested: { name: string; part_no: string | null; qty: number | null; unit: string | null }[];
-  onChange: (p: Part[]) => void;
+  onChange: (p: Part[]) => void; siteId?: string; assetId?: string; title?: string;
 }) {
   const { t } = useI18n();
+  // the site's store: parts that fit this equipment first; a store part is issued when the record is signed
+  const store = useLoad(() => (siteId && edit ? get<{ items: StockPart[] }>(`/api/spare-parts?site_id=${siteId}${assetId ? `&asset_id=${assetId}` : ""}`)
+    : Promise.resolve({ items: [] as StockPart[] })), [siteId, assetId, edit]);
+  const stock = store.data?.items ?? [];
+  const byId = new Map(stock.map((x) => [x.id, x]));
+  const match = (pn: string | null, name: string) => stock.find((x) => (pn && x.part_no && x.part_no.toLowerCase() === pn.toLowerCase())
+    || x.name_en.toLowerCase() === name.toLowerCase());
   const set = (i: number, patch: Partial<Part>) => onChange(parts.map((p, j) => (j === i ? { ...p, ...patch } : p)));
   const unused = suggested.filter((sp) => !parts.some((p) => p.name === sp.name));
+  const fromStore = (i: number, id: string) => {
+    const x = byId.get(id);
+    set(i, x ? { spare_part_id: x.id, name: x.name_en, part_no: x.part_no ?? "", unit: x.unit } : { spare_part_id: null });
+  };
   if (!edit && parts.length === 0) return null;
   return (
     <section className="panel">
-      <div className="panel-head"><h3>{t("pmt.parts")}</h3><span className="spacer" />
-        {edit && <Button size="sm" icon={<LuPlus />} onClick={() => onChange([...parts, { name: "", part_no: "", qty: "1", unit: "", notes: "" }])}>{t("pmt.addPart")}</Button>}
+      <div className="panel-head"><h3>{title ?? t("pmt.parts")}</h3><span className="spacer" />
+        {edit && <Button size="sm" icon={<LuPlus />} onClick={() => onChange([...parts, { name: "", part_no: "", qty: "1", unit: "", notes: "", spare_part_id: null }])}>{t("pmt.addPart")}</Button>}
       </div>
       {edit && unused.length > 0 && (
         <div className="panel-body chip-row">
-          {unused.map((sp) => (
-            <button key={sp.name} type="button" className="chip" onClick={() => onChange([...parts, { name: sp.name, part_no: sp.part_no ?? "",
-              qty: String(sp.qty ?? 1), unit: sp.unit ?? "", notes: "" }])}><LuPlus aria-hidden /> {sp.name}{sp.part_no ? ` · ${sp.part_no}` : ""}</button>
-          ))}
+          {unused.map((sp) => {
+            const m = match(sp.part_no, sp.name);
+            return (
+              <button key={sp.name} type="button" className="chip" onClick={() => onChange([...parts, { name: m?.name_en ?? sp.name, part_no: sp.part_no ?? m?.part_no ?? "",
+                qty: String(sp.qty ?? 1), unit: sp.unit ?? m?.unit ?? "", notes: "", spare_part_id: m?.id ?? null }])}>
+                <LuPlus aria-hidden /> {sp.name}{sp.part_no ? ` · ${sp.part_no}` : ""}{m && <span className="subtle"> · {t("sp.inStore", { n: m.on_hand })}</span>}</button>
+            );
+          })}
         </div>
       )}
       {parts.length > 0 && (
         <div className="table-wrap">
           <table className="table edit-table">
-            <thead><tr><th>{t("pmt.partName")}</th><th>{t("pmt.partNo")}</th><th className="num">{t("pmt.qty")}</th><th>{t("pmt.unit")}</th>{edit && <th />}</tr></thead>
+            <thead><tr>{(edit ? stock.length > 0 : parts.some((p) => p.spare_part_id)) && <th>{t("sp.store")}</th>}<th>{t("pmt.partName")}</th><th>{t("pmt.partNo")}</th>
+              <th className="num">{t("pmt.qty")}</th><th>{t("pmt.unit")}</th>{edit && <th />}</tr></thead>
             <tbody>
-              {parts.map((p, i) => (
-                <tr key={i}>
-                  <td>{edit ? <input className="input cell-input wide" aria-label={t("pmt.partName")} value={p.name} onChange={(e) => set(i, { name: e.target.value })} /> : p.name}</td>
-                  <td>{edit ? <input className="input cell-input" style={{ width: 130 }} aria-label={t("pmt.partNo")} value={p.part_no} onChange={(e) => set(i, { part_no: e.target.value })} />
-                    : <span className="mono-id">{p.part_no}</span>}</td>
-                  <td className="num">{edit ? <input className="input cell-input" inputMode="decimal" dir="ltr" aria-label={t("pmt.qty")} value={p.qty} onChange={(e) => set(i, { qty: e.target.value })} /> : p.qty}</td>
-                  <td>{edit ? <input className="input cell-input narrow" aria-label={t("pmt.unit")} value={p.unit} onChange={(e) => set(i, { unit: e.target.value })} /> : p.unit}</td>
-                  {edit && <td><Button size="sm" variant="ghost" iconOnly aria-label={t("common.delete")} icon={<LuTrash2 />} onClick={() => onChange(parts.filter((_, j) => j !== i))} /></td>}
-                </tr>
-              ))}
+              {parts.map((p, i) => {
+                const x = p.spare_part_id ? byId.get(p.spare_part_id) : undefined;
+                const short = x && Number(p.qty) > Number(x.on_hand);
+                return (
+                  <tr key={i}>
+                    {(edit ? stock.length > 0 : parts.some((q) => q.spare_part_id)) && <td>
+                      {edit ? <select className="select cell-input" style={{ minWidth: 140, maxWidth: 210 }} aria-label={t("sp.store")} value={p.spare_part_id ?? ""} onChange={(e) => fromStore(i, e.target.value)}>
+                        <option value="">{t("sp.notFromStore")}</option>
+                        {stock.map((y) => <option key={y.id} value={y.id}>{y.code} · {y.name_en}{y.fits ? " ✓" : ""} ({y.on_hand} {y.unit})</option>)}
+                      </select> : p.spare_part_id ? <span className="row" style={{ gap: 4 }}><LuPackage aria-hidden /> {t("sp.fromStore")}</span> : null}
+                      {short && <div className="small text-danger">{t("sp.onlyN", { n: x!.on_hand, unit: x!.unit })}</div>}
+                      {x && !short && <div className="small subtle">{t("sp.inStore", { n: x.on_hand })}{x.store_location ? ` · ${x.store_location}` : ""}</div>}
+                    </td>}
+                    <td>{edit ? <input className="input cell-input wide" aria-label={t("pmt.partName")} value={p.name} onChange={(e) => set(i, { name: e.target.value })} /> : p.name}</td>
+                    <td>{edit ? <input className="input cell-input" style={{ width: 130 }} aria-label={t("pmt.partNo")} value={p.part_no} onChange={(e) => set(i, { part_no: e.target.value })} />
+                      : <span className="mono-id">{p.part_no}</span>}</td>
+                    <td className="num">{edit ? <input className="input cell-input" inputMode="decimal" dir="ltr" aria-label={t("pmt.qty")} value={p.qty} onChange={(e) => set(i, { qty: e.target.value })} /> : p.qty}</td>
+                    <td>{edit ? <input className="input cell-input narrow" aria-label={t("pmt.unit")} value={p.unit} onChange={(e) => set(i, { unit: e.target.value })} /> : p.unit}</td>
+                    {edit && <td><Button size="sm" variant="ghost" iconOnly aria-label={t("common.delete")} icon={<LuTrash2 />} onClick={() => onChange(parts.filter((_, j) => j !== i))} /></td>}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+          {edit && parts.some((p) => p.spare_part_id) && <p className="small muted panel-body" style={{ paddingTop: 6 }}>{t("sp.issuedOnSign")}</p>}
         </div>
       )}
+      {store.data && stock.some((y) => y.state !== "ok" && parts.some((p) => p.spare_part_id === y.id)) && <div className="panel-body"><Badge tone="warn">{t("sp.lowWarn")}</Badge></div>}
     </section>
   );
 }

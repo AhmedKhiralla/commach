@@ -172,7 +172,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
     setRec({ performed_date: s(x.performed_date), performed_by_name: s(x.performed_by_name) || (x.performer === "internal" ? me?.user.full_name ?? "" : ""),
       certificate_no: s(x.certificate_no), env_temperature: s(x.env_temperature), env_humidity: s(x.env_humidity), remarks: s(x.remarks),
       man_hours: s(x.man_hours) });
-    setParts((x.parts ?? []).map((p) => ({ name: p.name, part_no: s(p.part_no), qty: s(p.qty), unit: s(p.unit), notes: s(p.notes) })));
+    setParts((x.parts ?? []).map((p) => ({ name: p.name, part_no: s(p.part_no), qty: s(p.qty), unit: s(p.unit), notes: s(p.notes), spare_part_id: p.spare_part_id ?? null })));
     setCert(x.certificate);
     setDirty(false);
     if (x.qual) setQedit(qualEdit(x.qual, x.perms.edit));
@@ -209,7 +209,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
       low_limit: n(r.low_limit), high_limit: n(r.high_limit), as_found: n(r.as_found), as_left: n(r.as_left), uncertainty: n(r.uncertainty), notes: r.notes || null,
       value_text: r.value_text || null, file_id: r.file_id, required: r.required })),
     standards: stds.filter((y) => y.standard_asset_id || y.description),
-    parts: parts.filter((p) => p.name.trim()).map((p) => ({ name: p.name.trim(), part_no: p.part_no || null, qty: n(p.qty) ?? 1, unit: p.unit || null, notes: p.notes || null })),
+    parts: parts.filter((p) => p.name.trim()).map((p) => ({ spare_part_id: p.spare_part_id || null, name: p.name.trim(), part_no: p.part_no || null, qty: n(p.qty) ?? 1, unit: p.unit || null, notes: p.notes || null })),
   });
   const valid = (!isQ || validGrid(qedit)) && rows.every((r) => okNum(r.as_found) && okNum(r.as_left) && okNum(r.uncertainty) && okNum(r.nominal) && okNum(r.low_limit) && okNum(r.high_limit))
     && okNum(rec.man_hours) && parts.every((p) => okNum(p.qty));
@@ -454,7 +454,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
                 if (r.file_id && r.test_ids?.length) setQreport({ test_ids: r.test_ids, file_id: r.file_id, report_no: r.report_no }); }} />}
           </> : isPm ? <>
             <PmChecklist rows={rows} edit={edit} template={x.template} onChange={(r) => { setRows(r); setDirty(true); }} />
-            <PmParts parts={parts} edit={edit} suggested={x.template?.spare_parts ?? []} onChange={(p) => { setParts(p); setDirty(true); }} />
+            <PmParts parts={parts} edit={edit} suggested={x.template?.spare_parts ?? []} siteId={x.site_id} assetId={x.asset_id} onChange={(p) => { setParts(p); setDirty(true); }} />
           </> : <>
           <section className="panel">
             <div className="panel-head"><h3>{t("task.readings")}</h3>

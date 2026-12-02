@@ -1,3 +1,4 @@
+import { AssetBreakdowns } from "./Breakdowns";
 import { useRef, useState, type ReactNode } from "react";
 import {
   LuArrowLeft, LuFileText, LuHistory, LuPencil, LuPlus, LuPrinter, LuQrCode, LuSignature, LuSparkles, LuTrash2, LuUpload,
@@ -96,7 +97,7 @@ export function AssetPage({ assetId }: { assetId: string }) {
     { key: "details", label: t("asset.tab.details") },
     ...(a.calibration_required ? [{ key: "calibration" as Tab, label: t("asset.tab.calibration") }] : []),
     ...(a.calibration_required ? [{ key: "risk" as Tab, label: t("ra.assetTab") }] : []),
-    ...(a.pm_required ? [{ key: "maintenance" as Tab, label: t("asset.tab.maintenance") }] : []),
+    ...(a.pm_required || !a.calibration_required ? [{ key: "maintenance" as Tab, label: t("asset.tab.maintenance") }] : []),
     ...(a.qualification_required || a.qual_role === "system" || a.qual_role === "equipment" ? [{ key: "qualification" as Tab, label: t("asset.tab.qualification") }] : []),
     ...(!a.calibration_required && a.qualification_required ? [{ key: "risk" as Tab, label: t("ra.assetTab") }] : []),
     { key: "components", label: t("asset.tab.components"), n: a.children.length },
@@ -191,7 +192,8 @@ export function AssetPage({ assetId }: { assetId: string }) {
 
       {tab === "calibration" && <AssetCalibration asset={a} onChanged={reload} />}
       {tab === "risk" && <AssetRisk assetId={a.id} />}
-      {tab === "maintenance" && <AssetCalibration key="pm" kind="pm" asset={a} onChanged={reload} />}
+      {tab === "maintenance" && a.pm_required && <AssetCalibration key="pm" kind="pm" asset={a} onChanged={reload} />}
+      {tab === "maintenance" && <AssetBreakdowns assetId={a.id} />}
       {tab === "qualification" && <AssetCalibration key="ql" kind="qualification" asset={a} onChanged={reload} />}
 
       {tab === "components" && (

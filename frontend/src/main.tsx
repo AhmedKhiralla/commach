@@ -34,6 +34,8 @@ import { ImpactPage, Impacts } from "./pages/Impacts";
 import { RiskList, RiskPage } from "./pages/Risk";
 import { ProtocolPage, Protocols, Rooms } from "./pages/Qualification";
 import { SystemMap } from "./pages/SystemMap";
+import { Breakdowns, WorkOrderPage } from "./pages/Breakdowns";
+import { PartPage, SpareParts } from "./pages/SpareParts";
 import { TaskPage } from "./pages/TaskPage";
 import { Templates } from "./pages/Templates";
 
@@ -63,6 +65,8 @@ function Routes() {
   if ((m = match("/calibration/tasks/:id", path))) return gate(tenantUser, <TaskPage key={m.id} taskId={m.id} />);
   if ((m = match("/deviations/:id", path))) return gate(tenantUser, <DeviationPage key={m.id} id={m.id} />);
   if ((m = match("/maintenance/tasks/:id", path))) return gate(tenantUser, <TaskPage key={m.id} taskId={m.id} />);
+  if ((m = match("/maintenance/breakdowns/:id", path))) return gate(tenantUser, <WorkOrderPage key={m.id} id={m.id} />);
+  if ((m = match("/maintenance/parts/:id", path))) return gate(tenantUser, <PartPage key={m.id} id={m.id} />);
   if ((m = match("/qualification/tasks/:id", path))) return gate(tenantUser, <TaskPage key={m.id} taskId={m.id} />);
   if ((m = match("/qualification/protocols/:id", path))) return gate(tenantUser, <ProtocolPage key={m.id} id={m.id} />);
   if ((m = match("/plans/:kind", path)) && (m.kind === "calibration" || m.kind === "pm" || m.kind === "qualification"))
@@ -80,6 +84,8 @@ function Routes() {
     case "/deviations": return gate(tenantUser, <Deviations />);
     case "/maintenance": return gate(tenantUser, <MaintenanceWork />);
     case "/maintenance/templates": return gate(tenantUser, <Templates key="pm" kind="pm" />);
+    case "/maintenance/breakdowns": return gate(tenantUser, <Breakdowns />);
+    case "/maintenance/parts": return gate(tenantUser, <SpareParts />);
     case "/calibration/impacts": return gate(tenantUser, <Impacts />);
     case "/calibration/risk": return gate(tenantUser, <RiskList />);
     case "/qualification/risk": return gate(tenantUser, <RiskList key="system" kind="system" />);

@@ -876,7 +876,9 @@ def task_detail(call: Call, tid: str) -> dict:
         from .qualification import grid
         t["qual"] = grid(call, t)
         t["verdict_preview"] = t["qual"]["verdict_preview"]
-    t["parts"] = call.tx.q("SELECT id, name, part_no, qty, unit, notes FROM task_parts WHERE task_id = %s::uuid ORDER BY created_at", tid)
+    t["parts"] = call.tx.q("SELECT tp.id, tp.spare_part_id, tp.name, tp.part_no, tp.qty, tp.unit, tp.notes, sp.code AS part_code,"
+                           " sp.on_hand FROM task_parts tp LEFT JOIN spare_parts sp ON sp.id = tp.spare_part_id"
+                           " WHERE tp.task_id = %s::uuid ORDER BY tp.created_at", tid)
     t["standards"] = call.tx.q("SELECT * FROM task_standards WHERE task_id = %s::uuid ORDER BY created_at", tid)
     t["standard_options"] = standard_options(call, str(t["site_id"]), t0)
     t["certificate"] = call.tx.one("SELECT id, filename, mime, sha256, page_count, created_at FROM files WHERE id = %s",
@@ -1011,6 +1013,7 @@ class ResultIn(BaseModel):
 
 
 class PartIn(BaseModel):
+    spare_part_id: str | None = None          # from the store: issued when the task is signed
     name: str = Field(min_length=1, max_length=200)
     part_no: str | None = Field(default=None, max_length=80)
     qty: decimal.Decimal = Field(default=decimal.Decimal(1), gt=0)
@@ -1084,8 +1087,11 @@ def save_results(call: Call, t: dict, b: ResultsIn) -> None:
                   clean(r.notes), r.file_id, item["required"] if item else r.required)
     call.tx.x("DELETE FROM task_parts WHERE task_id = %s::uuid", tid)
     for p in b.parts:
-        call.tx.x("INSERT INTO task_parts (tenant_id, task_id, name, part_no, qty, unit, notes) VALUES (%s, %s::uuid, %s, %s, %s, %s, %s)",
-                  call.tenant_id, tid, p.name.strip(), clean(p.part_no), p.qty, clean(p.unit), clean(p.notes))
+        if p.spare_part_id and str(call.tx.val("SELECT site_id FROM spare_parts WHERE id = %s::uuid", p.spare_part_id)) != str(t["site_id"]):
+            raise bad("parts", "A spare part is not in this site's store.")
+        call.tx.x("INSERT INTO task_parts (tenant_id, task_id, spare_part_id, name, part_no, qty, unit, notes)"
+                  " VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s)",
+                  call.tenant_id, tid, p.spare_part_id, p.name.strip(), clean(p.part_no), p.qty, clean(p.unit), clean(p.notes))
     call.tx.x("DELETE FROM task_standards WHERE task_id = %s::uuid", tid)
     for s in b.standards:
         desc, valid = clean(s.description), s.valid_until
@@ -1174,7 +1180,11 @@ def complete_task(call: Call):
          else work.pm_verdict(results))
     a = call.tx.one("SELECT * FROM assets WHERE id = %s", t["asset_id"])
     meaning = MEANING[t["kind"]][0]
-    parts = call.tx.q("SELECT name, part_no, qty, unit FROM task_parts WHERE task_id = %s::uuid ORDER BY created_at", tid)
+    parts = call.tx.q("SELECT spare_part_id, name, part_no, qty, unit FROM task_parts WHERE task_id = %s::uuid ORDER BY created_at", tid)
+    from .maintenance import settle, shortages
+    short = shortages(call, parts, "task", tid)
+    if short:
+        raise ApiError(422, "incomplete", "The store does not hold the parts recorded.", extra={"problems": short})
     signer = esign.verify_signer(call, b.email, b.password, entity="task", record_id=tid, label=t["number"], meaning=meaning)
     rhash = esign.record_hash({
         "task": {k: t[k] for k in ("id", "number", "asset_id", "due_date", "performed_date", "performed_by_name",
@@ -1187,6 +1197,7 @@ def complete_task(call: Call):
         "verdict": v})
     sig = esign.record(call, signer=signer, entity="task", record_id=tid, label=t["number"], meaning=meaning,
                        rhash=rhash, reason=b.reason)
+    settle(call, parts, "task", tid, f"{t['number']} {a['code']}")      # the store issues the parts used
     if b.ai_suggestion_id:
         from ..ai_tasks import accept_suggestion
         accept_suggestion(call, b.ai_suggestion_id, "task", tid, certificate_final(t, results))

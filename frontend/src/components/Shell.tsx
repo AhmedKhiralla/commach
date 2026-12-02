@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   LuActivity, LuBoxes, LuBuilding2, LuCalendarRange, LuClipboardList, LuChartLine, LuSparkles, LuChevronDown, LuClipboardCheck, LuFileSpreadsheet, LuFileText,
   LuHouse, LuKeyRound, LuListTodo, LuOctagonAlert, LuLanguages, LuListChecks, LuLogOut, LuMapPin, LuMenu, LuMonitor, LuMoon, LuNetwork, LuScrollText,
-  LuSearch, LuSettings, LuShieldAlert, LuShieldCheck, LuSun, LuTags, LuTruck, LuUsers, LuWrench, LuX, LuWind, LuDoorOpen,
+  LuSearch, LuSettings, LuShieldAlert, LuShieldCheck, LuSun, LuTags, LuTruck, LuUsers, LuWrench, LuX, LuSiren, LuPackage, LuWind, LuDoorOpen,
 } from "react-icons/lu";
 import { useI18n } from "../lib/i18n";
 import { Link, navigate, usePath } from "../lib/router";
@@ -49,6 +49,8 @@ function groupsFor(isPlatform: boolean, isAdmin: boolean, canAudit: boolean): Na
     ] },
     { title: "nav.maintenance", items: [
       { to: "/maintenance", label: "nav.pmWork", icon: <LuWrench /> },
+      { to: "/maintenance/breakdowns", label: "nav.breakdowns", icon: <LuSiren /> },
+      { to: "/maintenance/parts", label: "nav.parts", icon: <LuPackage /> },
       { to: "/maintenance/templates", label: "nav.pmTemplates", icon: <LuClipboardList /> },
       { to: "/plans/pm", label: "nav.pmPlan", icon: <LuCalendarRange /> },
     ] },
@@ -95,7 +97,7 @@ function FindCode() {
 function isCurrent(path: string, to: string) {
   if (to === "/calibration" && /^\/calibration\/(templates|impacts|risk)/.test(path)) return false;
   if (to === "/qualification" && /^\/qualification\/(protocols|rooms|map|risk)/.test(path)) return false;
-  if (to === "/maintenance" && /^\/maintenance\/templates/.test(path)) return false;
+  if (to === "/maintenance" && /^\/maintenance\/(templates|breakdowns|parts)/.test(path)) return false;
   return to === "/" ? path === "/" : path === to || path.startsWith(to + "/");
 }
 

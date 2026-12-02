@@ -118,3 +118,5 @@ Utilities and cleanroom requalification (asked for by the pilot customer), in th
 
 Possible next steps: breakdown work orders (EN003 breakdown note), building checklists (EN004), single sign-on across
 Comp11 Labs products, and spare-parts stock.
+
+- Breakdown work orders and the spare parts store — released (Dec 2026).

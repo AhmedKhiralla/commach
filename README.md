@@ -97,6 +97,17 @@ address (`commach.comp11labs.com`) and its own database, with an API that connec
   - The demo plant now also has 10 PM checklists, about 40 machines, utilities and safety items with a year of PM history,
     approved plans for this year and a next-year maintenance plan waiting for QA approval.
 
+- **Breakdowns** (Maintenance → Breakdowns): anyone at the site, including production requesters, reports a fault
+  (urgent and high priority also e-mail engineering). A technician starts the work order (taking the machine out of
+  service under signature), records cause, action, parts, labour and post-repair checks, and signs the repair. A second
+  person (engineering manager or QA) verifies it and returns the equipment to service under the same signature; if the
+  repair needs recalibration or requalification, that result must exist first. GMP impact opens a deviation. KPIs:
+  open, machines down, downtime hours and mean time to repair; a printable work order; breakdown history per asset.
+- **Spare parts store** (Maintenance → Spare parts): catalogue with store location, reorder level, critical flag and
+  the equipment each part fits; stock on hand kept by the database from an append-only ledger (receipts, issues,
+  returns, stock counts with a reason) and never below zero. Parts used on work orders and PM tasks are issued when the
+  record is signed (a send-back returns what was not used). Low stock alerts engineering; the parts the PM checklists of
+  the next 90 days need are forecast against stock.
 - **Phase 4 – Tasks and notifications**
   - **My tasks**: overdue, due this week and later, waiting for acceptance, to review and sign, approvals waiting for
     you (reschedules, annual plans, templates and checklists, impact assessments), and open deviations.
