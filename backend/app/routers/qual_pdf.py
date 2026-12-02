@@ -65,6 +65,10 @@ def criteria_text(p: dict) -> str:
     return "Recorded for information"
 
 
+STUDY_NAMES = {"laf_horizontal": "horizontal LAF unit", "laf_vertical": "vertical LAF unit",
+               "room_turbulent": "turbulent-flow room", "room_unidirectional": "unidirectional-flow room"}
+
+
 def render(t: dict, company: str, files: dict, today: dt.date) -> bytes:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -294,6 +298,17 @@ def render(t: dict, company: str, files: dict, today: dt.date) -> bytes:
             head.insert(0, Paragraph("4. Results", h2))
         story.append(KeepTogether(head))
         story.append(tb)
+        for v in [v for v in g.get("video_reviews_full") or [] if str(v["test_id"]) == str(x["id"])]:
+            OV = {"consistent": "consistent with the expected airflow", "questions": "questions for the reviewer",
+                  "not_assessable": "the video cannot support a conclusion"}
+            missing = [c["label"] for c in v["checklist"] if c["status"] in ("not_filmed", "not_assessable")]
+            concern = [c["label"] for c in v["checklist"] if c["status"] == "shown_concern"]
+            txt = (f"AI video review of {v['filename']} ({v['subject_code']}, {STUDY_NAMES.get(v['study_type'], v['study_type'])}; advice, not a result): "
+                   f"{OV[v['overall']]}." + (" Disagrees with the result recorded." if v["disagreement"] else "")
+                   + (f" Concerns: {'; '.join(concern)}." if concern else "") + (f" Not shown or not assessable: {'; '.join(missing)}." if missing else "")
+                   + (f" Identity: {v['checks'].get('identity', {}).get('status', '').replace('_', ' ')}." if v.get("checks") else "")
+                   + f" {v['summary'] or ''}")
+            story.append(Paragraph(escape(txt), ParagraphStyle("vr", parent=small, textColor=red if v["disagreement"] else colors.HexColor("#555555"))))
         notes = [f"{subs[b['subject']]['code']}: {b['warning']}" for b in blocks if b.get("warning")]
         if notes:
             story.append(P("; ".join(notes), small))

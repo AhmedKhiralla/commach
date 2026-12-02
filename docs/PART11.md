@@ -142,3 +142,8 @@ Demo data belongs in a demonstration company, not in a validated production comp
   (`breakdown_verified`), which also signs the asset's return to service; taking the asset out of service at the start
   is signed (`out_of_service`). A trigger freezes a completed work order except for its verification; a closed one is
   frozen. The spare parts ledger is append-only (no update or delete), and stock on hand changes only through it.
+- AI review of smoke-study videos: each review is stored as an insert-only record (`video_reviews`, no update or
+  delete) with the model, the frames used, the stills, the checks against the register and the recorded outcome at the
+  time, and is logged as `AI_SUGGESTED`. It never changes a result; the test is still signed by a person, and the
+  review and any disagreement with the result are printed in the requalification report.
+

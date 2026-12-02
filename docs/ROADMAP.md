@@ -114,9 +114,12 @@ Utilities and cleanroom requalification (asked for by the pilot customer), in th
    evaluation, completion, impact assessment and deviation — released.
 2. AI reading of contractor reports into the grid, demo data, the drag-and-drop system map and the requalification
    report PDF — released.
-3. Trends in Results analysis and system risk assessments (FMEA) — released. Next: AI review of smoke-study videos.
+3. Trends in Results analysis and system risk assessments (FMEA) — released.
+4. AI review of smoke-study videos (horizontal and vertical LAF units, turbulent and unidirectional rooms) — released
+   (Dec 2026). Each review is advice to the person who signs the test: checklist per study type, timeline with stills,
+   identity, gauge and date checks against the register, a flag when it does not support the recorded result, and
+   recording guidance for the next study. Next: try it on real studies with Qwen after the deploy.
 
-Possible next steps: breakdown work orders (EN003 breakdown note), building checklists (EN004), single sign-on across
-Comp11 Labs products, and spare-parts stock.
+Possible next steps: building checklists (EN004) and single sign-on across Comp11 Labs products.
 
 - Breakdown work orders and the spare parts store — released (Dec 2026).

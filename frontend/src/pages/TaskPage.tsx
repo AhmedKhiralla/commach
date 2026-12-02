@@ -448,7 +448,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
             {qai && <Notice><LuSparkles aria-hidden /> {t("qr.applied")}</Notice>}
             <QualTests taskId={x.id} grid={x.qual} edit={edit} onTask={(out) => setData(out)}
               beforeSign={async () => { if (anyDirty || qreport) await save(true); }} />
-            <QualGrid grid={x.qual} edit={edit} value={qedit} onChange={(e) => { setQedit(e); setQdirty(true); }} />
+            <QualGrid grid={x.qual} edit={edit} value={qedit} onChange={(e) => { setQedit(e); setQdirty(true); }} taskId={x.id}
+              onReviewed={() => { if (!anyDirty) reload(); }} />
             {reading && <ReportDialog taskId={x.id} grid={x.qual} report={cert ? { id: cert.id, filename: cert.filename } : null} onClose={() => setReading(false)}
               onRead={(r) => { setQedit(applyReport(qedit, r)); setQai(r.suggestion.id); setQdirty(true); setReading(false); toast(t("qr.applied"));
                 if (r.file_id && r.test_ids?.length) setQreport({ test_ids: r.test_ids, file_id: r.file_id, report_no: r.report_no }); }} />}

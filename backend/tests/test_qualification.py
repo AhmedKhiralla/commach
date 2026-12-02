@@ -469,3 +469,67 @@ def test_system_risk(server, platform):
     assert not any(r["code"] in ("AHU-01", "AHU-02") for r in inst["items"])
     # the AI draft is for instruments
     assert c.post(f"/api/risk/{ra['id']}/ai-draft", {})[0] in (403, 422)
+
+
+def _video(seconds: int = 20) -> bytes:
+    import os
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "smoke.mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=duration={seconds}:size=320x240:rate=10",
+                        "-pix_fmt", "yuv420p", "-c:v", "libx264", p], check=True, timeout=60)
+        return open(p, "rb").read()
+
+
+def test_smoke_video_review(server, platform):
+    """The AI reviews a smoke study video: frames sampled, timeline and checklist for the study type, ComMach's own identity
+    and gauge checks, disagreement with the recorded result; the review is kept, unchangeable, with stills."""
+    from app import smoke
+    # ComMach's own checks: identity, gauge in mm H2O against the room's pressure limits, study type guess
+    room = {"code": "R-101", "role": "room", "room": {"dp_min": 10, "dp_max": 25, "alt_code": "B1-GC", "unidirectional": False}}
+    c = smoke.own_checks([{"t": 1, "kind": "room_code", "text": "ROOM B1-GC"}, {"t": 70, "kind": "gauge", "text": "0.6", "value": 0.6, "unit": "mmH2O"}], room, None)
+    assert c["identity"]["status"] == "match" and c["gauges"][0]["pa"] == 5.9 and c["gauges"][0]["ok"] is False
+    assert smoke.own_checks([], room, None)["identity"]["status"] == "not_shown"
+    assert smoke.default_study("RM-SMOKE", room) == "room_turbulent"
+    assert smoke.default_study("EQ-SMOKE", {"role": "equipment", "code": "LAF-QC1-027", "name_en": "Horizontal laminar flow cabinet"}) == "laf_horizontal"
+    r = smoke.clean_review({"checklist": [{"key": "diffusers", "status": "shown_ok"}], "overall": "consistent"}, "room_turbulent", [0, 2])
+    assert r["overall"] == "questions" and len(r["checklist"]) == 5 and r["checklist"][1]["status"] == "not_filmed"
+
+    status, body, _ = platform.post("/api/platform/tenants", {"code": "QVID", "name": "Video Demo",
+                                                              "admin": {"email": "admin@qvid.test", "full_name": "Video Admin"}})
+    demo = sign_in_first_time(server, "admin@qvid.test", body["temporary_password"], PW)
+    assert demo.post("/api/sample-data", {"give_me_roles": True})[0] == 200
+    _, tl, _ = demo.get("/api/tasks?kind=qualification")
+    laf = next(x for x in tl["items"] if x["asset_code"] == "LAF-01" and x["status"] != "completed")
+    _, t, _ = demo.get(f"/api/tasks/{laf['id']}")
+    smoke_test = next(x for x in t["qual"]["tests"] if x["code"] == "EQ-SMOKE")
+    assert "steady" in smoke_test["notes"]                                    # recording guidance in the protocol
+    blk = next(b for b in t["qual"]["blocks"] if b["test_id"] == smoke_test["id"])
+    status, vid = demo.upload("smoke-laf01.mp4", _video(), "attachment")
+    assert status == 200 and vid["mime"].startswith("video/"), vid
+    status, t, _ = demo.put(f"/api/tasks/{laf['id']}/qual-results", {"blocks": [{"test_id": smoke_test["id"], "subject": blk["subject"],
+                                                                               "rows": [{"seq": 1, "location": "Work zone", "outcome": "pass", "file_id": vid["id"]}]}]})
+    assert status == 200, t
+    # not a video; then the review
+    assert demo.post(f"/api/tasks/{laf['id']}/qual-video-review", {"file_id": t["certificate"]["id"] if t.get("certificate") else vid["id"],
+                                                                   "test_id": "x", "subject": blk["subject"]})[0] == 422
+    status, rv, _ = demo.post(f"/api/tasks/{laf['id']}/qual-video-review", {"file_id": vid["id"], "test_id": smoke_test["id"], "subject": blk["subject"]})
+    assert status == 200, rv
+    assert rv["study_type"] == "laf_vertical" and rv["frames_used"] == 10 and float(rv["duration_s"]) == 20
+    assert [c["key"] for c in rv["checklist"]] == [k for k, _ in smoke.CHECKLIST["laf_vertical"]]
+    assert rv["segments"][0]["frame_file_id"] and rv["segments"][0]["location"] == "title"
+    # the code read on camera (R-101) is not LAF-01, and none of the LAF checklist was shown: the AI's "consistent" is
+    # overruled, which disagrees with the pass recorded
+    assert rv["checks"]["identity"]["status"] == "mismatch" and rv["overall"] == "not_assessable"
+    assert {c["status"] for c in rv["checklist"]} == {"not_filmed"}
+    assert rv["recorded_outcome"] == "pass" and rv["disagreement"] is True and "steady" in rv["guidance"]
+    # a horizontal unit can be chosen; the review is kept with the task and cannot be changed
+    status, rv2, _ = demo.post(f"/api/tasks/{laf['id']}/qual-video-review", {"file_id": vid["id"], "test_id": smoke_test["id"],
+                                                                             "subject": blk["subject"], "study_type": "laf_horizontal"})
+    assert status == 200 and rv2["study_type"] == "laf_horizontal" and rv2["checklist"][0]["key"] == "face_coverage"
+    _, t, _ = demo.get(f"/api/tasks/{laf['id']}")
+    assert len(t["qual"]["video_reviews"]) == 2
+    assert demo.get(f"/api/video-reviews/{rv['id']}")[1]["summary"]
+    status, pdf, _ = demo.get(f"/api/tasks/{laf['id']}/qual-report.pdf", raw=True)
+    assert "AI video review" in _pdf_text(pdf)

@@ -2077,3 +2077,16 @@ a.cm-tree-name:hover { color: var(--brand); text-decoration: underline; }
 .cm-wo-hits button:hover, .cm-wo-hits button:focus { background: var(--brand-soft); }
 .cm-wo-hits li { padding: 0; border-bottom: 1px solid var(--line); }
 .cm-wo-hits li:last-child { border-bottom: 0; }
+
+/* AI video review */
+.cm-vr-chip { border: 0; background: none; padding: 0; cursor: pointer; display: inline-flex; gap: 2px; align-items: center; }
+.cm-vr-h { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #666); }
+.cm-vr-timeline { display: grid; gap: 8px; }
+.cm-vr-seg { display: grid; grid-template-columns: 120px 1fr; gap: 10px; align-items: start; border: 1px solid var(--line); border-radius: var(--r-md); padding: 6px; }
+.cm-vr-seg.concern { border-color: var(--danger); box-shadow: inset 3px 0 0 var(--danger); }
+.cm-vr-seg.na { opacity: .85; }
+.cm-vr-seg img { width: 120px; height: 90px; object-fit: cover; border-radius: 6px; display: block; background: var(--surface); }
+.cm-vr-noimg { width: 120px; height: 90px; border-radius: 6px; background: var(--surface); }
+.cm-qg-evcell { white-space: normal; }
+.cm-qg-evcell > * { margin: 2px 4px 2px 0; vertical-align: middle; }
+.cm-qg-evcell .file-chip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; }

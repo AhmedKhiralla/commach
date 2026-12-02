@@ -1009,3 +1009,100 @@ def run_qual_report(call: Call, task: dict, files: list[tuple[dict, bytes]], fir
     s = store_suggestion(call, "qual_report", p, model or p.vision_model, result,
                          file_id=str(files[0][0]["id"]), input_sha=files[0][0].get("sha256"))
     return {"suggestion": s, **{k: v for k, v in result.items() if k != "fields"}}
+
+
+# ================================================================== smoke study videos
+SMOKE_FRAMES_PROMPT = """You review frames of an airflow visualisation (smoke study) video filmed for a GMP pharmaceutical
+requalification. What the video should show: {expected}
+
+Each image below is one frame; its time in seconds is given before it. For each frame say what is filmed, what the smoke does
+and whether the camera is steady, using only what you can see. Read any text that is visible: room or equipment codes, labels,
+nameplates (manufacturer, model, serial), title cards, dates, and pressure gauge readings (number and unit). Do not guess
+what is not visible; a moving camera or a view filled with fog cannot show the direction of flow.
+
+Return JSON only:
+{{"frames": [{{"t": 12.5, "location": "diffuser|return|door_gap|filter_face|work_zone|work_surface|front_opening|critical_point|corner|equipment|ceiling|floor|wall|label|title|other",
+   "smoke": "none|light_streams|dense_fog", "direction": "down|up|outwards|towards_return|towards_opening|horizontal|turbulent_mixing|stagnant|reverse|into_room|unclear",
+   "camera": "steady|moving", "note": "one short sentence"}}],
+ "text_read": [{{"t": 12.5, "kind": "room_code|equipment_label|nameplate|title|date|gauge|other", "text": "as printed",
+   "manufacturer": "if a nameplate or label names one", "value": null, "unit": "Pa"}}]}}"""
+
+SMOKE_REVIEW_PROMPT = """You are a GMP qualification reviewer. From the frame-by-frame observations of a smoke study video, build the
+review. Study type: {study}. What the video should show: {expected}
+The test being reviewed: {test}. Subject: {subject}. Result recorded for it by the company: {recorded}.
+
+Checklist items (use these keys): {checklist}
+Technique items (use these keys): {technique}
+
+Rules: a checklist item is "shown_ok" only when steady frames clearly show the expected behaviour at that point;
+"shown_concern" when frames show turbulence, reverse or stagnant flow, smoke not reaching a return, flow in the wrong direction
+or smoke escaping; "not_assessable" when the point is filmed but the camera moves, the view is filled with fog or the direction
+cannot be seen; "not_filmed" when the point does not appear. Cite the times as evidence (for example "1:36-1:51").
+overall: "consistent" when everything needed is shown and fits the expected behaviour, "questions" when something is a concern
+or missing, "not_assessable" when the video cannot support a conclusion. Write the summary for the QA reviewer, plainly, in
+three to six sentences: what was filmed, what can and cannot be concluded, what to ask the contractor to redo.
+
+Observations (t in seconds):
+{observations}
+
+Return JSON only:
+{{"segments": [{{"from": 0, "to": 14, "location": "diffuser", "observation": "...", "assessable": true, "concern": false}}],
+ "checklist": [{{"key": "...", "status": "shown_ok|shown_concern|not_assessable|not_filmed", "evidence": "0:20-0:30", "note": "..."}}],
+ "technique": [{{"key": "...", "ok": true, "note": "..."}}],
+ "overall": "consistent|questions|not_assessable", "summary": "..."}}"""
+
+
+def run_video_review(call: Call, *, study: str, data: bytes, test: dict, subject: dict, recorded: str) -> dict:
+    """Frames -> observations (vision, 6 frames a call) -> timeline and checklist (text). Returns the review and the
+    frames (t, jpeg) so the caller can keep stills of the timeline."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from PIL import Image
+
+    from . import smoke
+    p = provider_for(call, "ai_certificate")
+    if not smoke.ffmpeg_ok():
+        raise ApiError(503, "no_video_tools", "Video tools are not installed on this server.")
+    try:
+        duration, frames = smoke.frames(data)
+    except Exception:
+        raise ApiError(422, "bad_file", "This video could not be read.")
+    expected = smoke.EXPECTED[study]
+    prompt = SMOKE_FRAMES_PROMPT.format(expected=expected)
+    batches = [frames[i:i + 6] for i in range(0, len(frames), 6)]
+
+    def look(batch):
+        content = [{"type": "text", "text": prompt}]
+        for t, jpg in batch:
+            content.append({"type": "text", "text": f"Frame at t = {t:.1f} s ({smoke.fmt_t(t)})"})
+            content.append({"type": "image_url", "image_url": {"url": ai.img_data_url(Image.open(io.BytesIO(jpg)))}})
+        return ai.chat(p, p.vision_model, [{"role": "user", "content": content}], max_tokens=3000, timeout=170)
+    try:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            outs = list(ex.map(look, batches))
+    except ai.AIUnavailable as e:
+        raise ApiError(502, "ai_failed", f"The AI could not review the video: {e}")
+    obs, text_read, model = [], [], None
+    for out in outs:
+        record_usage(call, out.get("usage"))
+        model = out["model"]
+        d = out["data"] if isinstance(out["data"], dict) else {}
+        obs += [f for f in (d.get("frames") or []) if isinstance(f, dict)]
+        text_read += [x for x in (d.get("text_read") or []) if isinstance(x, dict) and x.get("text")]
+    obs.sort(key=lambda f: float(f.get("t") or 0))
+    lines = "\n".join(f"t={float(f.get('t') or 0):.1f} [{f.get('location')}] smoke={f.get('smoke')} direction={f.get('direction')} "
+                      f"camera={f.get('camera')}: {str(f.get('note') or '')[:200]}" for f in obs)
+    review_prompt = SMOKE_REVIEW_PROMPT.format(
+        study=study.replace("_", " "), expected=expected, test=f"{test['code']} {test['name']}",
+        subject=f"{subject['code']} {subject.get('name_en') or ''} ({subject.get('role')})", recorded=recorded or "not recorded yet",
+        checklist="; ".join(f"{k} = {v}" for k, v in smoke.CHECKLIST[study]),
+        technique="; ".join(f"{k} = {v}" for k, v in smoke.TECHNIQUE), observations=lines[:24000])
+    try:
+        out = ai.chat(p, p.text_model, [{"role": "user", "content": review_prompt}], max_tokens=4000, timeout=170)
+    except ai.AIUnavailable as e:
+        raise ApiError(502, "ai_failed", f"The AI could not review the video: {e}")
+    record_usage(call, out.get("usage"))
+    review = smoke.clean_review(out["data"] if isinstance(out["data"], dict) else {}, study, [t for t, _ in frames])
+    review.update({"duration_s": round(duration, 1), "frames_used": len(frames), "model": f"{model} / {out['model']}",
+                   "text_read": text_read[:40], "observations": obs[:80]})
+    return {"review": review, "frames": frames}

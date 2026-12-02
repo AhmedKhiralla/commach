@@ -2,12 +2,13 @@
 // one block per test, one row per sampling location. Values are checked against the limits as they are typed;
 // the server evaluation (location counts, evidence, verdict) is shown after saving.
 import { useRef, useState } from "react";
-import { LuCheck, LuFan, LuFilm, LuPaperclip, LuPlus, LuTrash2, LuX } from "react-icons/lu";
+import { LuCheck, LuFan, LuFilm, LuPaperclip, LuPlus, LuSparkles, LuTrash2, LuX } from "react-icons/lu";
 import { Badge, Button, Notice, Sheet, useToast, errorText } from "./ui";
 import { post, upload } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { StringKey } from "../lib/strings";
 import type { QRecord } from "./QualTests";
+import { OV_TONE, VideoReviewDialog, VideoReviewSheet, guessStudy, isVideo, type ReviewRow } from "./VideoReview";
 
 export interface QParam { key: string; name: string; unit: string | null; optional?: boolean;
   criteria: { mode?: string; low?: number; high?: number; ref?: string; minus?: number; plus?: number; by_grade?: Record<string, { low?: number; high?: number }>;
@@ -26,7 +27,7 @@ export interface QRow { seq: number; location: string | null; vals: Record<strin
 export interface QBlock { test_id: string; subject: string; status: BlockStatus; required_locations: number; warning: string | null;
   limits: Record<string, { low: number | null; high: number | null }>; rows: QRow[] }
 export interface QGrid { tests: QTest[]; subjects: QSubject[]; blocks: QBlock[]; verdict_preview: "pass" | "fail" | null;
-  counts: Record<BlockStatus, number>; records?: QRecord[] }
+  counts: Record<BlockStatus, number>; records?: QRecord[]; video_reviews?: ReviewRow[] }
 
 export interface ERow { seq: number; location: string; vals: Record<string, string>; outcome: "pass" | "fail" | null; file_id: string | null;
   filename: string | null; notes: string }
@@ -73,7 +74,11 @@ function cellState(v: string, lo: number | null, hi: number | null): "pass" | "f
   return (lo === null || n >= lo - 1e-12) && (hi === null || n <= hi + 1e-12) ? "pass" : "fail";
 }
 
-export function QualGrid({ grid, edit: editAll, value, onChange }: { grid: QGrid; edit: boolean; value: EditState; onChange: (e: EditState) => void }) {
+export function QualGrid({ grid, edit: editAll, value, onChange, taskId, onReviewed }: { grid: QGrid; edit: boolean; value: EditState;
+  onChange: (e: EditState) => void; taskId?: string; onReviewed?: () => void }) {
+  const [reviewing, setReviewing] = useState<null | { testId: string; subject: string; fileId: string; filename: string; study: ReturnType<typeof guessStudy> }>(null);
+  const [showing, setShowing] = useState<string | null>(null);
+  const saved = new Set(grid.blocks.flatMap((b) => b.rows.map((r) => r.file_id)).filter(Boolean) as string[]);
   const signedTests = new Set((grid.records ?? []).filter((r) => r.status === "signed").map((r) => r.test_id));
   const { t, lang, qty } = useI18n();
   const toast = useToast();
@@ -111,6 +116,10 @@ export function QualGrid({ grid, edit: editAll, value, onChange }: { grid: QGrid
       </div>
       <input ref={fileRef} type="file" hidden accept="application/pdf,image/*,video/mp4,video/quicktime,video/webm"
         onChange={(e) => { const f = e.target.files?.[0]; if (f) attach(f); e.target.value = ""; }} />
+      {reviewing && taskId && <VideoReviewDialog taskId={taskId} testId={reviewing.testId} subject={reviewing.subject} fileId={reviewing.fileId}
+        filename={reviewing.filename} initial={reviewing.study} onClose={() => setReviewing(null)}
+        onDone={(id) => { setReviewing(null); setShowing(id); onReviewed?.(); }} />}
+      {showing && <VideoReviewSheet id={showing} onClose={() => setShowing(null)} />}
       {grid.subjects.map((s) => {
         const blocks = grid.blocks.filter((b) => b.subject === s.key && !(hidePassed && b.status === "pass"));
         if (!blocks.length) return null;
@@ -192,9 +201,20 @@ export function QualGrid({ grid, edit: editAll, value, onChange }: { grid: QGrid
                                   </div>
                                 ) : r.outcome ? <Badge tone={r.outcome === "pass" ? "ok" : "danger"}>{t(`qg.${r.outcome}` as StringKey)}</Badge> : <span className="subtle">—</span>}</td>
                               )}
-                              {evid && <td className="nowrap">
+                              {evid && <td className="cm-qg-evcell">
                                 {r.file_id && <a className="file-chip" href={`/api/files/${r.file_id}/content`} target="_blank" rel="noopener">
                                   {tst.result_type === "visual" ? <LuFilm aria-hidden /> : <LuPaperclip aria-hidden />}{r.filename ?? t("qg.evidence")}</a>}
+                                {r.file_id && taskId && isVideo(r.filename) && (() => {
+                                  const done = (grid.video_reviews ?? []).filter((v) => v.test_id === b.test_id && v.subject_key === b.subject && v.file_id === r.file_id);
+                                  const sub = grid.subjects.find((x) => x.key === b.subject)!;
+                                  return <>
+                                    {done[0] && <button type="button" className="cm-vr-chip" onClick={() => setShowing(done[0].id)}>
+                                      <Badge tone={OV_TONE[done[0].overall]} dot>{t(`vr.o.${done[0].overall}` as StringKey)}</Badge>{done[0].disagreement && <LuX className="text-danger" aria-label={t("vr.disagreeShort")} />}</button>}
+                                    <Button size="sm" variant="ghost" icon={<LuSparkles />} disabled={!saved.has(r.file_id!)} title={saved.has(r.file_id!) ? undefined : t("vr.saveFirst")}
+                                      onClick={() => setReviewing({ testId: b.test_id, subject: b.subject, fileId: r.file_id!, filename: r.filename ?? "",
+                                        study: guessStudy(sub.role, `${sub.name_en} ${sub.code}`, sub.room?.unidirectional) })}>{t(done[0] ? "vr.again" : "vr.button")}</Button>
+                                  </>;
+                                })()}
                                 {edit && <Button size="sm" variant="ghost" icon={<LuPaperclip />} busy={busy === `${key}#${i}`}
                                   onClick={() => { setTarget({ key, i }); fileRef.current?.click(); }}>{r.file_id ? "" : t("qg.attach")}</Button>}
                                 {!r.file_id && !edit && <span className="subtle">—</span>}

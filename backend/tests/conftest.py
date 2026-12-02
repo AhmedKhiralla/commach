@@ -126,7 +126,26 @@ class FakeAI:
     @staticmethod
     def reply(body):
         text = json.dumps(body["messages"], ensure_ascii=False)
-        if "read equipment nameplates" in text:
+        if "You are a GMP qualification reviewer" in text:
+            content = {"segments": [{"from": 0, "to": 6, "location": "title", "observation": "Room code R-101 and the date shown.",
+                                     "assessable": True, "concern": False},
+                                    {"from": 6, "to": 14, "location": "diffuser", "observation": "Smoke pushed out of the diffuser and mixed.",
+                                     "assessable": True, "concern": False},
+                                    {"from": 14, "to": 20, "location": "return", "observation": "Smoke does not reach the return grille.",
+                                     "assessable": True, "concern": True}],
+                       "checklist": [{"key": "diffusers", "status": "shown_ok", "evidence": "0:06-0:14"},
+                                     {"key": "returns", "status": "shown_concern", "evidence": "0:14-0:20", "note": "No smoke drawn into the grille."},
+                                     {"key": "door_gaps", "status": "not_filmed"}, {"key": "bogus", "status": "shown_ok"}],
+                       "technique": [{"key": "identified", "ok": True}, {"key": "steady", "ok": False, "note": "Handheld"}],
+                       "overall": "consistent", "summary": "The diffuser is shown; the return does not draw the smoke in; no door gap was filmed."}
+        elif "Each image below is one frame" in text:
+            import re as _re
+            ts = [float(x) for x in _re.findall(r"Frame at t = ([0-9.]+) s", text)]
+            content = {"frames": [{"t": t, "location": "diffuser" if t < 14 else "return", "smoke": "light_streams",
+                                   "direction": "outwards" if t < 14 else "unclear", "camera": "moving", "note": "Smoke at the point."} for t in ts],
+                       "text_read": ([{"t": ts[0], "kind": "room_code", "text": "Room R-101 Dispensing"},
+                                      {"t": ts[0], "kind": "gauge", "text": "8 Pa", "value": 8, "unit": "Pa"}] if ts and ts[0] < 1 else [])}
+        elif "read equipment nameplates" in text:
             content = {"fields": {"name_en": "Analytical balance", "name_ar": "ميزان تحليلي", "manufacturer": "Mettler Toledo",
                                   "model": "XPR205", "serial_no": "B123456789", "capacity": "220 g", "range_min": 0,
                                   "range_max": 220, "unit": "g", "resolution": "d = 0.01 mg", "class_code": "BALANCE"},

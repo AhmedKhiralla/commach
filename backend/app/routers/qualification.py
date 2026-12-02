@@ -343,6 +343,9 @@ def grid(call: Call, task: dict) -> dict:
                            "rows": [{**r, "eval": e} for r, e in zip(rs, ev["rows"])]})
     return {"tests": tests, "subjects": subs, "blocks": blocks, "verdict_preview": qual.verdict(blocks),
             "records": test_records(call, task, tests, blocks),
+            "video_reviews": call.tx.q(
+                "SELECT id, test_id, subject_key, subject_code, file_id, study_type, overall, disagreement, created_at, created_by_name"
+                " FROM video_reviews WHERE task_id = %s ORDER BY created_at DESC", task["id"]),
             "counts": {k: sum(1 for b in blocks if b["status"] == k) for k in
                        ("pass", "fail", "missing", "too_few_locations", "evidence_missing", "skipped")}}
 
@@ -577,6 +580,9 @@ def report_pdf(call: Call):
     ids += [str(r["report_file_id"]) for r in t["qual"]["records"] if r.get("report_file_id")]
     files = {str(f["id"]): f for f in call.tx.q("SELECT id, filename, sha256 FROM files WHERE id = ANY(%s::uuid[])", ids)} if ids else {}
     company = call.tx.val("SELECT name FROM tenants WHERE id = %s", call.tenant_id)
+    t["qual"]["video_reviews_full"] = call.tx.q(
+        "SELECT DISTINCT ON (test_id, subject_key, file_id) v.*, f.filename FROM video_reviews v JOIN files f ON f.id = v.file_id"
+        " WHERE v.task_id = %s ORDER BY test_id, subject_key, file_id, v.created_at DESC", t["id"])
     data = render(t, company, files, today(call))
     call.tx.event("EXPORT", "tasks", str(t["id"]), f"{t['number']} requalification report",
                   {"format": "pdf", "status": t["status"], "verdict": t["verdict"]})
@@ -806,3 +812,85 @@ def reopen_test(call: Call):
     call.tx.x("UPDATE qual_test_records SET status = 'open', verdict = NULL, signature_id = NULL, signed_at = NULL, signed_by = NULL,"
               " signed_by_name = NULL WHERE id = %s", rec["id"])
     return task_detail(call, str(t["id"]))
+
+
+# ================================================================== AI review of smoke study videos
+class VideoReviewIn(BaseModel):
+    file_id: str
+    test_id: str
+    subject: str
+    study_type: Literal["laf_horizontal", "laf_vertical", "room_turbulent", "room_unidirectional"] | None = None
+
+
+@endpoint(auth="tenant_user", body=VideoReviewIn)
+def video_review(call: Call):
+    """AI: review a smoke study video against the checklist for the study type; kept as advice with the test."""
+    from .. import smoke
+    from ..ai_tasks import run_video_review
+    from .files import read_bytes, save_upload
+    from .work import _task
+    t = _task(call, call.path["task_id"])
+    if t["kind"] != "qualification":
+        raise bad("kind", "This is not a qualification task.")
+    b: VideoReviewIn = call.body
+    g = grid(call, t)
+    tst = next((x for x in g["tests"] if str(x["id"]) == b.test_id), None)
+    sub = next((x for x in g["subjects"] if x["key"] == b.subject), None)
+    blk = next((x for x in g["blocks"] if x["test_id"] == b.test_id and x["subject"] == b.subject), None)
+    if not tst or not sub or not blk:
+        raise bad("test_id", "This test does not apply to that room or unit.")
+    f, data = read_bytes(call, b.file_id)
+    if not f["mime"].startswith("video/"):
+        raise bad("file_id", "Choose the video of the smoke study.")
+    if len(data) > 300 * 1024 * 1024:
+        raise bad("file_id", "The video is too large to review (300 MB at most).")
+    study = b.study_type or smoke.default_study(tst["code"], sub)
+    outcomes = {r.get("outcome") for r in blk["rows"] if r.get("file_id") and str(r["file_id"]) == b.file_id} or \
+        {r.get("outcome") for r in blk["rows"]}
+    recorded = "fail" if "fail" in outcomes else "pass" if "pass" in outcomes else None
+    asset = call.tx.one("SELECT code, manufacturer, model, serial_no FROM assets WHERE id = %s::uuid", sub["asset_id"]) \
+        if sub.get("asset_id") else None
+    out = run_video_review(call, study=study, data=data, test=tst, subject=sub, recorded=recorded or "")
+    rv = out["review"]
+    checks = smoke.own_checks(rv["text_read"], sub, asset)
+    # a still of each part of the timeline (at most 16), so the reviewer sees what the AI saw
+    stills = {}
+    for seg in rv["segments"][:16]:
+        t0 = min(out["frames"], key=lambda fr: abs(fr[0] - seg["from"]))
+        if t0[0] not in stills:
+            stills[t0[0]] = str(save_upload(call, t0[1], f"{f['filename']}@{smoke.fmt_t(t0[0])}.jpg", "photo")["id"])
+        seg["frame_file_id"], seg["frame_t"] = stills[t0[0]], t0[0]
+    if checks["identity"]["status"] == "mismatch" or checks["identity"].get("manufacturer_differs") or any(x["ok"] is False for x in checks["gauges"]):
+        if rv["overall"] == "consistent":
+            rv["overall"] = "questions"
+    disagreement = recorded == "pass" and rv["overall"] != "consistent" or recorded == "fail" and rv["overall"] == "consistent"
+    rid = call.tx.val(
+        "INSERT INTO video_reviews (tenant_id, task_id, test_id, subject_key, subject_code, file_id, study_type, duration_s, frames_used,"
+        " model, overall, recorded_outcome, disagreement, summary, segments, checklist, technique, checks, text_read, created_by,"
+        " created_by_name) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,"
+        " %s::jsonb, %s, %s) RETURNING id",
+        call.tenant_id, t["id"], b.test_id, sub["key"], sub["code"], b.file_id, study, rv["duration_s"], rv["frames_used"], rv["model"],
+        rv["overall"], recorded, disagreement, rv["summary"], smoke.dumps(rv["segments"]), smoke.dumps(rv["checklist"]),
+        smoke.dumps(rv["technique"]), smoke.dumps(checks), smoke.dumps(rv["text_read"]), call.user["id"], call.user["full_name"])
+    call.tx.event("AI_SUGGESTED", "video_reviews", str(rid), f"{t['number']} {tst['code']} {sub['code']}",
+                  {"overall": rv["overall"], "disagreement": disagreement, "frames": rv["frames_used"]})
+    return get_review(call, str(rid))
+
+
+def get_review(call: Call, rid: str) -> dict:
+    r = call.tx.one("SELECT v.*, f.filename, t.number AS task_number, q.code AS test_code, q.name AS test_name FROM video_reviews v"
+                    " JOIN files f ON f.id = v.file_id JOIN tasks t ON t.id = v.task_id JOIN qual_tests q ON q.id = v.test_id"
+                    " WHERE v.id = %s::uuid", rid)
+    if not r:
+        raise not_found("Video review")
+    from .. import smoke
+    r["guidance"] = smoke.GUIDANCE
+    return r
+
+
+@endpoint(auth="tenant_user")
+def video_review_get(call: Call):
+    from .work import _task
+    r = get_review(call, call.path["review_id"])
+    _task(call, str(r["task_id"]))          # site access
+    return r

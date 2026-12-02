@@ -225,7 +225,9 @@ LIBRARY = [
             grades=["B", "C", "D"], ref="ISO 14644-3 B.12; EU GMP Annex 1 §4.32", notes="Guidance: 15–20 minutes."),
          _t("RM-SMOKE", "Airflow visualisation (smoke study)", "room", rt="visual", ev="required", grades=["A", "B"],
             state="in_operation", ref="EU GMP Annex 1 §4.20; ISO 14644-3 B.7",
-            notes="Video of the smoke study at critical points and interventions; unidirectional, no backflow into the critical zone."),
+            notes="Video of the smoke study at critical points and interventions; unidirectional, no backflow into the critical zone. "
+                  "Recording: room code and date on camera at the start; steady camera at each point for 10 s or more; light smoke, "
+                  "not a fog; every diffuser, return and closed door gap; keep the raw, unedited file."),
          _t("RM-TEMP", "Temperature", "room", [_p("t", "Temperature", "°C", mode="room", low_field="temp_low", high_field="temp_high")],
             grades=["A", "B", "C", "D", "CNC"], loc="free", ref="ISO 14644-3 B.8"),
          _t("RM-RH", "Relative humidity", "room", [_p("rh", "Humidity", "%RH", mode="room", low_field="rh_low", high_field="rh_high")],
@@ -245,7 +247,9 @@ LIBRARY = [
             [_p("p05", "≥0.5 µm", "/m³", mode="fixed", high=3520), _p("p50", "≥5.0 µm", "/m³", mode="fixed")],
             loc="fixed", n=3, state="at_rest", ev="optional", ref="ISO 14644-1:2015; EU GMP Annex 1 Table 1"),
          _t("EQ-SMOKE", "Airflow visualisation (smoke study)", "equipment", rt="visual", ev="required",
-            ref="EU GMP Annex 1 §4.20", notes="Unidirectional flow over the work surface; no turbulence or backflow."),
+            ref="EU GMP Annex 1 §4.20", notes="Unidirectional flow over the work surface; no turbulence or backflow. Recording: unit "
+                                              "code and date on camera; steady side view across the flow; light smoke across the whole "
+                                              "filter face, the front opening and around an object; keep the raw, unedited file."),
          _t("EQ-ALM", "Airflow alarm and indicators", "equipment", rt="passfail"),
          _t("EQ-LUX", "Lighting at the work surface", "equipment", [_p("lux", "Illuminance", "lux", mode="fixed", low=500)], req=False),
          _t("EQ-NOISE", "Noise level", "equipment", [_p("db", "Noise", "dB(A)", mode="fixed", high=65)], req=False),

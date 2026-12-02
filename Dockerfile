@@ -15,7 +15,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DATA_DIR=/data
 # Fonts with Arabic for labels and printed records.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core fonts-hosny-amiri \
+ && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core fonts-hosny-amiri ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/backend
 COPY backend/requirements.txt ./
