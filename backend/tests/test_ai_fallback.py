@@ -16,8 +16,10 @@ def test_model_fallback(monkeypatch):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append(body["model"])
-            if body["model"] in ("qwen3-vl-plus", "qwen-vl-plus"):
+            if body["model"] in ("qwen3.8-flash", "qwen-vl-plus"):
                 out, code = {"error": {"message": "Model not exist.", "code": "model_not_found"}}, 404
+            elif body["model"] == "qwen3-vl-plus":
+                out, code = {"error": {"message": "The model qwen3-vl-plus has been decommissioned.", "code": "InvalidParameter"}}, 400
             else:
                 out, code = {"model": body["model"], "choices": [{"message": {"content": '{"ok": true}'}}]}, 200
             raw = json.dumps(out).encode()
@@ -33,10 +35,16 @@ def test_model_fallback(monkeypatch):
     monkeypatch.delenv("QWEN_VISION_MODEL", raising=False)
     ai._resolved.clear()
     p = ai.providers()["qwen"]
-    assert p.vision_model == "qwen3-vl-plus"
+    assert p.vision_model == "qwen3.8-flash" and p.text_model == "qwen3.7-plus"
     out = ai.chat(p, p.vision_model, [{"role": "user", "content": "x"}])
-    assert out["model"] == "qwen3.8-flash" and seen == ["qwen3-vl-plus", "qwen3.8-flash"]
+    assert out["model"] == "qwen3-vl-flash" and seen == ["qwen3.8-flash", "qwen3-vl-flash"]
     seen.clear()
     ai.chat(p, p.vision_model, [{"role": "user", "content": "x"}])
-    assert seen == ["qwen3.8-flash"]          # remembered
+    assert seen == ["qwen3-vl-flash"]          # remembered
+    # A model retired by the provider (e.g. set on the server before the March 2027 retirement) falls back too.
+    monkeypatch.setenv("QWEN_VISION_MODEL", "qwen3-vl-plus")
+    ai._resolved.clear(); seen.clear()
+    p = ai.providers()["qwen"]
+    out = ai.chat(p, p.vision_model, [{"role": "user", "content": "x"}])
+    assert out["model"] == "qwen3-vl-flash" and seen == ["qwen3-vl-plus", "qwen3.8-flash", "qwen3-vl-flash"]
     srv.shutdown()

@@ -50,7 +50,7 @@ def providers() -> dict[str, Provider]:
         Provider("qwen", "Qwen (QwenCloud / Alibaba Cloud Model Studio)",
                  _env("QWEN_BASE_URL", os.environ.get("AI_BASE_URL") or "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1"),
                  "QWEN_API_KEY" if os.environ.get("QWEN_API_KEY") else "AI_API_KEY",
-                 _env("QWEN_VISION_MODEL", "qwen3-vl-plus"), _env("QWEN_TEXT_MODEL", "qwen-plus")),
+                 _env("QWEN_VISION_MODEL", "qwen3.8-flash"), _env("QWEN_TEXT_MODEL", "qwen3.7-plus")),
         Provider("groq", "Groq",
                  _env("GROQ_BASE_URL", "https://api.groq.com/openai/v1"), "GROQ_API_KEY",
                  _env("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"),
@@ -109,8 +109,9 @@ class AIModelMissing(AIConfigError):
 # When a model name does not exist for the account or region (providers rename models often, and QwenCloud and
 # Alibaba Cloud Model Studio use different names), ComMach tries these in order and remembers the one that works.
 FALLBACKS = {
-    ("qwen", "vision"): ["qwen3-vl-plus", "qwen3.8-flash", "qwen3-vl-flash", "qwen-vl-max", "qwen-vl-plus", "qwen3.7-plus"],
-    ("qwen", "text"): ["qwen-plus", "qwen3.8-flash", "qwen3.7-plus", "qwen-flash", "qwen-max", "qwen3.8-max"],
+    # Model Studio retires qwen-plus, qwen-flash, qwen-max and qwen3-vl-plus on 1 March 2027; none are listed here.
+    ("qwen", "vision"): ["qwen3.8-flash", "qwen3-vl-flash", "qwen-vl-max", "qwen-vl-plus", "qwen3.7-plus"],
+    ("qwen", "text"): ["qwen3.7-plus", "qwen3.8-flash", "qwen4-max", "qwen3.8-max"],
 }
 _resolved: dict[tuple[str, str], str] = {}
 
@@ -133,9 +134,14 @@ def _http_error_text(provider: "Provider", model: str, code: int, raw: bytes) ->
     return f"{provider.label} returned HTTP {code}: {msg.strip()}"
 
 
+RETIRED_WORDS = ("decommission", "deprecat", "retired", "no longer", "offline", "discontinued", "end of life")
+
+
 def _missing(code: int, low: str) -> bool:
+    """The model does not exist for this account or region, or the provider has retired it."""
     return code == 404 or ("model" in low and ("not exist" in low or "not found" in low or "does not exist" in low
-                                               or "not support" in low or "invalid model" in low))
+                                               or "not support" in low or "invalid model" in low
+                                               or any(w in low for w in RETIRED_WORDS)))
 
 
 def img_data_url(img) -> str:
